@@ -1,6 +1,13 @@
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../models/barang_model.dart';
 import '../models/laporan_model.dart';
+import '../models/notifikasi_model.dart';
+import '../services/cloud_sync_service.dart';
+import '../services/peringatan_service.dart';
+import '../widgets/produk_image_widget.dart';
 
 class DetailLaporanScreen extends StatefulWidget {
   final String idLaporan;
@@ -11,6 +18,7 @@ class DetailLaporanScreen extends StatefulWidget {
   final String namaBarang;
   final int sisaStok;
   final String statusAwal;
+  final bool isPemilik;
 
   const DetailLaporanScreen({
     super.key,
@@ -22,6 +30,7 @@ class DetailLaporanScreen extends StatefulWidget {
     this.namaBarang = '',
     this.sisaStok = 0,
     this.statusAwal = 'Baru',
+    this.isPemilik = false,
   });
 
   @override
@@ -29,7 +38,6 @@ class DetailLaporanScreen extends StatefulWidget {
 }
 
 class _DetailLaporanScreenState extends State<DetailLaporanScreen> {
-  // Palet Warna Resmi SIMWAR (Sesuai Proposal & Figma)
   static const Color _kremBg = Color(0xFFF4EFE0);
   static const Color _hijauTua = Color(0xFF14372D);
   static const Color _hijauUtama = Color(0xFF23794F);
@@ -40,22 +48,46 @@ class _DetailLaporanScreenState extends State<DetailLaporanScreen> {
 
   final TextEditingController _balasanCtrl = TextEditingController();
   late String _status;
+  late String _namaBarang;
+  late int _sisaStok;
   bool _isSending = false;
-  final List<String> _riwayatBalasan = [];
+  List<String> _riwayatBalasan = [];
+  List<String> _lampiranPaths = [];
+
+  void _refreshFromStore() {
+    final live = LaporanStore.instance.cariById(widget.idLaporan);
+    if (!mounted) return;
+    setState(() {
+      _status = live?.status ?? widget.statusAwal;
+      _namaBarang = (live?.namaBarang ?? widget.namaBarang).trim();
+      _sisaStok = live?.sisaStok ?? widget.sisaStok;
+      _riwayatBalasan = List<String>.from(live?.balasan ?? const []);
+      _lampiranPaths = List<String>.from(live?.lampiran ?? const []);
+    });
+  }
 
   @override
   void initState() {
     super.initState();
-    _status = widget.statusAwal;
+    final live = LaporanStore.instance.cariById(widget.idLaporan);
+    _status = live?.status ?? widget.statusAwal;
+    _namaBarang = (live?.namaBarang ?? widget.namaBarang).trim();
+    _sisaStok = live?.sisaStok ?? widget.sisaStok;
+    _riwayatBalasan = List<String>.from(live?.balasan ?? const []);
+    _lampiranPaths = List<String>.from(live?.lampiran ?? const []);
+    CloudSyncService.instance.dataVersion.addListener(_refreshFromStore);
+    LaporanStore.instance.sinkronkanDariCloud().then((_) => _refreshFromStore());
   }
 
   @override
   void dispose() {
+    CloudSyncService.instance.dataVersion.removeListener(_refreshFromStore);
     _balasanCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _kirimBalasan() async {
+    if (!widget.isPemilik) return;
     final text = _balasanCtrl.text.trim();
     if (text.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -71,7 +103,6 @@ class _DetailLaporanScreenState extends State<DetailLaporanScreen> {
     setState(() => _isSending = true);
 
     try {
-      // Panggil fungsi RPC Supabase balas_laporan jika tabel sudah aktif
       await Supabase.instance.client.rpc(
         'balas_laporan',
         params: {
@@ -79,20 +110,39 @@ class _DetailLaporanScreenState extends State<DetailLaporanScreen> {
           'p_isi': text,
         },
       );
-    } catch (_) {
-      // Fallback state jika RPC belum di-apply di Supabase
-    }
+    } catch (_) {}
+
+    LaporanStore.instance.balasLaporan(widget.idLaporan, text);
+
+    // Simpan ke pusat notifikasi & kirim heads-up agar penjaga langsung mengetahui balasan
+    final notifId =
+        'balasan_${widget.idLaporan}_${DateTime.now().millisecondsSinceEpoch}';
+    NotifikasiStore.instance.tambahNotifikasi(
+      NotifikasiModel(
+        id: notifId,
+        judul: 'Balasan Pemilik: ${widget.judul}',
+        pesan: text,
+        waktu: DateTime.now(),
+        kategori: KategoriNotif.laporan,
+        routeTarget: 'laporan',
+        isRead: false,
+      ),
+    );
+    PeringatanService.instance.tampilkanNotifLaporan(
+      keyId: notifId,
+      judul: 'Balasan Pemilik: ${widget.judul}',
+      pesan: text,
+    );
 
     if (!mounted) return;
 
+    final live = LaporanStore.instance.cariById(widget.idLaporan);
     setState(() {
       _isSending = false;
-      _riwayatBalasan.add(text);
-      _status = 'Dibalas';
+      _riwayatBalasan = List<String>.from(live?.balasan ?? [..._riwayatBalasan, text]);
+      _status = live?.status ?? 'Dibalas';
       _balasanCtrl.clear();
     });
-
-    LaporanStore.instance.balasLaporan(widget.idLaporan, text);
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -100,7 +150,9 @@ class _DetailLaporanScreenState extends State<DetailLaporanScreen> {
           children: [
             const Icon(Icons.check_circle, color: Colors.white, size: 20),
             const SizedBox(width: 8),
-            Text('Balasan berhasil dikirim ke ${widget.pengirim}!'),
+            Expanded(
+              child: Text('Balasan berhasil dikirim ke ${widget.pengirim}!'),
+            ),
           ],
         ),
         backgroundColor: _hijauUtama,
@@ -110,6 +162,7 @@ class _DetailLaporanScreenState extends State<DetailLaporanScreen> {
   }
 
   Future<void> _tandaiSelesai() async {
+    if (!widget.isPemilik) return;
     try {
       await Supabase.instance.client.rpc(
         'tandai_laporan_selesai',
@@ -117,13 +170,26 @@ class _DetailLaporanScreenState extends State<DetailLaporanScreen> {
       );
     } catch (_) {}
 
+    LaporanStore.instance.tandaiSelesai(widget.idLaporan);
+
+    final notifId = 'selesai_${widget.idLaporan}';
+    NotifikasiStore.instance.tambahNotifikasi(
+      NotifikasiModel(
+        id: notifId,
+        judul: 'Laporan Selesai: ${widget.judul}',
+        pesan: 'Pemilik telah menindaklanjuti laporan "${widget.judul}".',
+        waktu: DateTime.now(),
+        kategori: KategoriNotif.laporan,
+        routeTarget: 'laporan',
+        isRead: false,
+      ),
+    );
+
     if (!mounted) return;
 
     setState(() {
       _status = 'Selesai';
     });
-
-    LaporanStore.instance.tandaiSelesai(widget.idLaporan);
 
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
@@ -140,7 +206,7 @@ class _DetailLaporanScreenState extends State<DetailLaporanScreen> {
     );
   }
 
-  void _lihatFoto(int index) {
+  void _lihatFoto(int index, String path) {
     showDialog(
       context: context,
       builder: (ctx) => Dialog(
@@ -158,7 +224,7 @@ class _DetailLaporanScreenState extends State<DetailLaporanScreen> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    'Lampiran Foto $index',
+                    'Lampiran Foto ${index + 1}',
                     style: const TextStyle(
                       fontWeight: FontWeight.bold,
                       color: _hijauTua,
@@ -172,33 +238,9 @@ class _DetailLaporanScreenState extends State<DetailLaporanScreen> {
                 ],
               ),
               const SizedBox(height: 12),
-              Container(
-                height: 220,
-                width: double.infinity,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFE3EFE8),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Icon(Icons.inventory_2_outlined, size: 64, color: _hijauUtama),
-                    const SizedBox(height: 12),
-                    Text(
-                      'Foto Bukti: Rak ${widget.namaBarang} Kosong',
-                      style: const TextStyle(
-                        color: _hijauTua,
-                        fontWeight: FontWeight.w600,
-                        fontSize: 13,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Diambil oleh ${widget.pengirim}',
-                      style: const TextStyle(color: _abuTeks, fontSize: 11),
-                    ),
-                  ],
-                ),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: _buildLampiranImage(path, width: double.infinity, height: 260),
               ),
             ],
           ),
@@ -207,23 +249,83 @@ class _DetailLaporanScreenState extends State<DetailLaporanScreen> {
     );
   }
 
+  Widget _buildLampiranImage(
+    String path, {
+    required double width,
+    required double height,
+  }) {
+    if (ProdukImageHelper.isDataUri(path)) {
+      final bytes = ProdukImageHelper.decodeDataUri(path);
+      if (bytes != null) {
+        return Image.memory(
+          bytes,
+          width: width,
+          height: height,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+          errorBuilder: (_, __, ___) => _buildMissingPhotoPlaceholder(height),
+        );
+      }
+    }
+    if (kIsWeb ||
+        path.startsWith('http://') ||
+        path.startsWith('https://') ||
+        path.startsWith('blob:')) {
+      return Image.network(
+        path,
+        width: width,
+        height: height,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => _buildMissingPhotoPlaceholder(height),
+      );
+    }
+    final file = File(path);
+    if (file.existsSync()) {
+      return Image.file(
+        file,
+        width: width,
+        height: height,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => _buildMissingPhotoPlaceholder(height),
+      );
+    }
+    return _buildMissingPhotoPlaceholder(height);
+  }
+
+  Widget _buildMissingPhotoPlaceholder(double height) {
+    return Container(
+      height: height,
+      width: double.infinity,
+      color: const Color(0xFFE3EFE8),
+      alignment: Alignment.center,
+      child: const Icon(Icons.image_not_supported_outlined, color: _hijauUtama, size: 36),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final bool isBaru = _status == 'Baru' || _status == 'Terkirim';
     final bool isSelesai = _status == 'Selesai';
+    final BarangModel? barangRef =
+        _namaBarang.isNotEmpty ? BarangStore.instance.cari(_namaBarang) : null;
+
+    String badgeLabel = _status;
+    if (!widget.isPemilik && _status == 'Baru') {
+      badgeLabel = 'Terkirim';
+    }
 
     return Scaffold(
       backgroundColor: _kremBg,
       body: SafeArea(
-        child: Stack(
-          children: [
-            // Konten Scrollable
-            SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 30),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 30),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // ── Baris Atas: Tombol Back Bulat & Waktu ─────────────
+                  // ── Baris Atas: Tombol Back Bulat & Judul ─────────────────
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
@@ -259,12 +361,12 @@ class _DetailLaporanScreenState extends State<DetailLaporanScreen> {
                           fontWeight: FontWeight.w700,
                         ),
                       ),
-                      const SizedBox(width: 38), // placeholder penyeimbang
+                      const SizedBox(width: 38),
                     ],
                   ),
                   const SizedBox(height: 18),
 
-                  // ── Judul Halaman & Badge Status (Figma 2073:4424) ───
+                  // ── Judul Halaman & Badge Status ──────────────────────────
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -294,17 +396,24 @@ class _DetailLaporanScreenState extends State<DetailLaporanScreen> {
                         ),
                       ),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 5),
                         decoration: BoxDecoration(
                           color: isSelesai
                               ? _hijauUtama
-                              : (isBaru ? _merahBata : _kuningAksen),
+                              : (isBaru
+                                  ? (widget.isPemilik ? _merahBata : _kuningAksen)
+                                  : const Color(0xFFE3EFE8)),
                           borderRadius: BorderRadius.circular(12),
                         ),
                         child: Text(
-                          _status,
+                          badgeLabel,
                           style: TextStyle(
-                            color: isBaru ? Colors.white : (isSelesai ? Colors.white : _hijauTua),
+                            color: isSelesai
+                                ? Colors.white
+                                : (isBaru
+                                    ? (widget.isPemilik ? Colors.white : _hijauTua)
+                                    : _hijauUtama),
                             fontSize: 11,
                             fontWeight: FontWeight.w800,
                           ),
@@ -314,13 +423,13 @@ class _DetailLaporanScreenState extends State<DetailLaporanScreen> {
                   ),
                   const SizedBox(height: 20),
 
-                  // ── Kartu 1: Pesan (Figma 2073:4428) ───────────────────
+                  // ── Kartu 1: Pesan Laporan ────────────────────────────────
                   _buildCard(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text(
-                          'Pesan',
+                          'Pesan laporan',
                           style: TextStyle(
                             color: _abuTeks,
                             fontSize: 12,
@@ -340,91 +449,86 @@ class _DetailLaporanScreenState extends State<DetailLaporanScreen> {
                       ],
                     ),
                   ),
-                  const SizedBox(height: 14),
 
-                  // ── Kartu 2: Lampiran Foto (Figma 2073:4431) ───────────
-                  _buildCard(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Lampiran',
-                          style: TextStyle(
-                            color: _abuTeks,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500,
+                  // ── Kartu 2: Lampiran Foto Asli (Hanya jika ada lampiran) ─
+                  if (_lampiranPaths.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    _buildCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Lampiran (${_lampiranPaths.length})',
+                            style: const TextStyle(
+                              color: _abuTeks,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
-                        ),
-                        const SizedBox(height: 10),
-                        Row(
-                          children: [
-                            _buildPhotoThumb(1),
-                            const SizedBox(width: 12),
-                            _buildPhotoThumb(2),
-                          ],
-                        ),
-                      ],
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 10,
+                            runSpacing: 10,
+                            children: List.generate(
+                              _lampiranPaths.length,
+                              (i) => _buildPhotoThumb(i, _lampiranPaths[i]),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 14),
+                  ],
 
-                  // ── Kartu 3: Barang Tertaut (Figma 2073:4441) ──────────
-                  _buildCard(
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFE3EFE8),
-                            borderRadius: BorderRadius.circular(12),
+                  // ── Kartu 3: Barang Tertaut (Hanya jika ditautkan) ────────
+                  if (_namaBarang.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    _buildCard(
+                      child: Row(
+                        children: [
+                          ProdukThumbnail(
+                            fotoPath: barangRef?.fotoPath,
+                            size: 44,
+                            borderRadius: 12,
+                            backgroundColor: const Color(0xFFE3EFE8),
                           ),
-                          child: const Icon(
-                            Icons.receipt_long_rounded,
-                            color: _hijauUtama,
-                            size: 22,
-                          ),
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'Barang tertaut',
-                                style: TextStyle(
-                                  color: _abuTeks,
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w500,
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Barang tertaut',
+                                  style: TextStyle(
+                                    color: _abuTeks,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w500,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                '${widget.namaBarang} · sisa ${widget.sisaStok}',
-                                style: const TextStyle(
-                                  color: _hijauTua,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w700,
+                                const SizedBox(height: 2),
+                                Text(
+                                  '$_namaBarang · sisa ${barangRef?.stok ?? _sisaStok} ${barangRef?.satuan ?? "pcs"}',
+                                  style: const TextStyle(
+                                    color: _hijauTua,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                        ),
-                        const Icon(
-                          Icons.arrow_forward_ios_rounded,
-                          size: 15,
-                          color: _abuTeks,
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
+                  ],
                   const SizedBox(height: 22),
 
-                  // ── Riwayat Balasan Sebelumnya (Jika ada) ─────────────
+                  // ── Daftar Balasan dari Pemilik (Tampil di Pemilik & Penjaga) ─
                   if (_riwayatBalasan.isNotEmpty) ...[
-                    const Text(
-                      'Balasan Anda',
-                      style: TextStyle(
+                    Text(
+                      widget.isPemilik
+                          ? 'Balasan Anda ke ${widget.pengirim}'
+                          : 'Balasan Pemilik Warung',
+                      style: const TextStyle(
                         color: _hijauTua,
                         fontSize: 14,
                         fontWeight: FontWeight.w800,
@@ -433,151 +537,230 @@ class _DetailLaporanScreenState extends State<DetailLaporanScreen> {
                     const SizedBox(height: 8),
                     ..._riwayatBalasan.map(
                       (b) => Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        padding: const EdgeInsets.all(12),
+                        width: double.infinity,
+                        margin: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
                           color: const Color(0xFFE7F3EC),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: _hijauUtama.withValues(alpha: 0.3)),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: _hijauUtama.withValues(alpha: 0.35),
+                          ),
                         ),
                         child: Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Icon(Icons.reply_rounded, size: 18, color: _hijauUtama),
-                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.all(6),
+                              decoration: const BoxDecoration(
+                                color: _hijauUtama,
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(
+                                Icons.reply_rounded,
+                                size: 14,
+                                color: Colors.white,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
                             Expanded(
-                              child: Text(
-                                b,
-                                style: const TextStyle(
-                                  color: _hijauTua,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'Pemilik Warung',
+                                    style: TextStyle(
+                                      color: _hijauUtama,
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    b,
+                                    style: const TextStyle(
+                                      color: _hijauTua,
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w600,
+                                      height: 1.35,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ],
                         ),
                       ),
                     ),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 12),
                   ],
 
-                  // ── Form Balas ke Penjaga (Figma 2073:4449) ───────────
-                  Text(
-                    'Balas ke ${widget.pengirim}',
-                    style: const TextStyle(
-                      color: _hijauTua,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-
-                  Container(
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: _hijauUtama, width: 1.5),
-                      boxShadow: [
-                        BoxShadow(
-                          color: _hijauTua.withValues(alpha: 0.04),
-                          blurRadius: 10,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                    child: TextField(
-                      controller: _balasanCtrl,
-                      minLines: 2,
-                      maxLines: 4,
+                  // ── KONTROL KHUSUS PEMILIK vs INFO KHUSUS PENJAGA ─────────
+                  if (widget.isPemilik) ...[
+                    Text(
+                      'Balas ke ${widget.pengirim}',
                       style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
                         color: _hijauTua,
-                      ),
-                      decoration: const InputDecoration(
-                        hintText: 'Tulis balasan…',
-                        hintStyle: TextStyle(
-                          color: _abuTeks,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w400,
-                        ),
-                        contentPadding: EdgeInsets.all(14),
-                        border: InputBorder.none,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 16),
-
-                  // ── Tombol Utama: Kirim Balasan (Figma 2073:4452) ──────
-                  SizedBox(
-                    width: double.infinity,
-                    height: 50,
-                    child: ElevatedButton(
-                      onPressed: _isSending ? null : _kirimBalasan,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: _hijauUtama,
-                        foregroundColor: Colors.white,
-                        elevation: 0,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(25),
+                    const SizedBox(height: 8),
+                    Container(
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: _hijauUtama, width: 1.5),
+                        boxShadow: [
+                          BoxShadow(
+                            color: _hijauTua.withValues(alpha: 0.04),
+                            blurRadius: 10,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      child: TextField(
+                        controller: _balasanCtrl,
+                        minLines: 2,
+                        maxLines: 4,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: _hijauTua,
+                        ),
+                        decoration: const InputDecoration(
+                          hintText: 'Tulis instruksi atau tanggapan ke penjaga…',
+                          hintStyle: TextStyle(
+                            color: _abuTeks,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w400,
+                          ),
+                          contentPadding: EdgeInsets.all(14),
+                          border: InputBorder.none,
                         ),
                       ),
-                      child: _isSending
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                valueColor: AlwaysStoppedAnimation(Colors.white),
+                    ),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 50,
+                      child: ElevatedButton(
+                        onPressed: _isSending ? null : _kirimBalasan,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: _hijauUtama,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(25),
+                          ),
+                        ),
+                        child: _isSending
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  valueColor:
+                                      AlwaysStoppedAnimation(Colors.white),
+                                ),
+                              )
+                            : const Text(
+                                'Kirim balasan',
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w800,
+                                ),
                               ),
-                            )
-                          : const Text(
-                              'Kirim balasan',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 50,
+                      child: OutlinedButton(
+                        onPressed: isSelesai ? null : _tandaiSelesai,
+                        style: OutlinedButton.styleFrom(
+                          backgroundColor: Colors.white,
+                          foregroundColor: _hijauTua,
+                          side: const BorderSide(
+                            color: Color(0xFFCFC7AA),
+                            width: 1.5,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(25),
+                          ),
+                        ),
+                        child: Text(
+                          isSelesai
+                              ? 'Laporan Sudah Selesai'
+                              : 'Tandai selesai',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            color: isSelesai ? _abuTeks : _hijauTua,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ] else ...[
+                    // POV Penjaga: Read-Only (tidak bisa membalas laporan sendiri)
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: isSelesai
+                            ? const Color(0xFFE7F3EC)
+                            : Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: isSelesai
+                              ? _hijauUtama.withValues(alpha: 0.35)
+                              : _garisBorder,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            isSelesai
+                                ? Icons.check_circle_outline_rounded
+                                : (_riwayatBalasan.isNotEmpty
+                                    ? Icons.mark_chat_read_outlined
+                                    : Icons.schedule_rounded),
+                            color: isSelesai || _riwayatBalasan.isNotEmpty
+                                ? _hijauUtama
+                                : _abuTeks,
+                            size: 22,
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              isSelesai
+                                  ? 'Laporan ini telah ditindaklanjuti dan diselesaikan oleh pemilik warung.'
+                                  : (_riwayatBalasan.isNotEmpty
+                                      ? 'Pemilik warung telah memberikan balasan di atas.'
+                                      : 'Menunggu tanggapan atau instruksi dari pemilik warung.'),
                               style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w800,
+                                color: isSelesai ? _hijauTua : _abuTeks,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                height: 1.35,
                               ),
                             ),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-
-                  // ── Tombol Sekunder: Tandai Selesai (Figma 2073:4454) ───
-                  SizedBox(
-                    width: double.infinity,
-                    height: 50,
-                    child: OutlinedButton(
-                      onPressed: isSelesai ? null : _tandaiSelesai,
-                      style: OutlinedButton.styleFrom(
-                        backgroundColor: Colors.white,
-                        foregroundColor: _hijauTua,
-                        side: const BorderSide(color: Color(0xFFCFC7AA), width: 1.5),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(25),
-                        ),
-                      ),
-                      child: Text(
-                        isSelesai ? 'Laporan Sudah Selesai' : 'Tandai selesai',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                          color: isSelesai ? _abuTeks : _hijauTua,
-                        ),
+                          ),
+                        ],
                       ),
                     ),
-                  ),
+                  ],
                   const SizedBox(height: 20),
                 ],
               ),
             ),
-          ],
+          ),
         ),
       ),
     );
   }
 
-  // Helper Card Box (Putih, Border, Shadow)
   Widget _buildCard({required Widget child}) {
     return Container(
       width: double.infinity,
@@ -598,25 +781,22 @@ class _DetailLaporanScreenState extends State<DetailLaporanScreen> {
     );
   }
 
-  // Thumbnail Foto Lampiran
-  Widget _buildPhotoThumb(int index) {
+  Widget _buildPhotoThumb(int index, String path) {
     return GestureDetector(
-      onTap: () => _lihatFoto(index),
+      onTap: () => _lihatFoto(index, path),
       child: Container(
-        width: 56,
-        height: 56,
+        width: 68,
+        height: 68,
         decoration: BoxDecoration(
           color: const Color(0xFFE3EFE8),
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: _hijauUtama.withValues(alpha: 0.2)),
+          border: Border.all(color: _hijauUtama.withValues(alpha: 0.25)),
         ),
         child: Stack(
-          alignment: Alignment.center,
           children: [
-            const Icon(
-              Icons.camera_alt_outlined,
-              size: 24,
-              color: _hijauUtama,
+            ClipRRect(
+              borderRadius: BorderRadius.circular(13),
+              child: _buildLampiranImage(path, width: 68, height: 68),
             ),
             Positioned(
               bottom: 4,

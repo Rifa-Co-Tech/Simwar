@@ -72,7 +72,7 @@ class LaporanTerkirimScreen extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: Text(
-                      'Pak Azzam akan menerimanya di Kotak masuk. Balasan muncul di Laporan saya.',
+                      'Pemilik warung akan menerimanya di Kotak masuk. Balasan muncul di Laporan saya.',
                       style: GoogleFonts.inter(
                         fontSize: 14,
                         fontWeight: FontWeight.w400,

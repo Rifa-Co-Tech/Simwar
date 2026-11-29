@@ -5,6 +5,7 @@ import '../models/barang_model.dart';
 import '../models/item_keranjang.dart';
 import '../models/pengguna_model.dart';
 import '../utils/formatters.dart';
+import '../widgets/produk_image_widget.dart';
 import '../widgets/scanner_modal.dart';
 import 'kelola_titipan_screen.dart';
 import 'pembayaran_screen.dart';
@@ -239,7 +240,12 @@ class _KasirScreenState extends State<KasirScreen> {
                               final item = filteredBarang[idx];
                               final bool habis = item.stok <= 0;
                               return ListTile(
-                                contentPadding: EdgeInsets.zero,
+                                contentPadding: const EdgeInsets.symmetric(vertical: 4),
+                                leading: ProdukThumbnail(
+                                  fotoPath: item.fotoPath,
+                                  size: 46,
+                                  borderRadius: 12,
+                                ),
                                 title: Row(
                                   children: [
                                     Expanded(
@@ -273,14 +279,17 @@ class _KasirScreenState extends State<KasirScreen> {
                                 ),
                                 subtitle: Row(
                                   children: [
-                                    Text(
-                                      '${_formatRupiah(item.hargaJual)} / ${item.satuan}',
-                                      style: GoogleFonts.inter(
-                                          color: _abuTeks, fontSize: 13),
+                                    Flexible(
+                                      child: Text(
+                                        '${item.kategori} · ${_formatRupiah(item.hargaJual)}/${item.satuan}',
+                                        style: GoogleFonts.inter(
+                                            color: _abuTeks, fontSize: 12.5),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
                                     ),
-                                    const SizedBox(width: 8),
+                                    const SizedBox(width: 6),
                                     Text(
-                                      '•  Stok: ${item.stok}',
+                                      '• Stok: ${item.stok}',
                                       style: GoogleFonts.inter(
                                         fontSize: 12,
                                         fontWeight: FontWeight.w600,
@@ -788,6 +797,8 @@ class _KasirScreenState extends State<KasirScreen> {
 
   // ── Kartu Barang Belanja (Figma 342x84) ───────────────────────────────────
   Widget _buildItemCard(ItemKeranjang item, int index) {
+    final barangRef = BarangStore.instance.cariById(item.id) ??
+        BarangStore.instance.cari(item.nama);
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -805,21 +816,11 @@ class _KasirScreenState extends State<KasirScreen> {
       ),
       child: Row(
         children: [
-          // Icon Box Kuning Muda
-          Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              color: const Color(0xFFEFE8D2),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Center(
-              child: SvgPicture.asset(
-                'assets/icons/ikon-stok-24x24-23794F.svg',
-                width: 24,
-                height: 24,
-              ),
-            ),
+          // Foto Barang atau Fallback Icon
+          ProdukThumbnail(
+            fotoPath: barangRef?.fotoPath,
+            size: 48,
+            borderRadius: 12,
           ),
           const SizedBox(width: 14),
 

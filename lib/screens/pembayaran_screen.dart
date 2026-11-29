@@ -39,6 +39,7 @@ class _PembayaranScreenState extends State<PembayaranScreen> {
   String _metode = 'Tunai'; // 'Tunai' | 'QRIS'
   final TextEditingController _uangCtrl = TextEditingController();
   int _uangDiterima = 0;
+  bool _isSubmitting = false;
 
   @override
   void initState() {
@@ -82,6 +83,7 @@ class _PembayaranScreenState extends State<PembayaranScreen> {
   }
 
   void _selesaikanPembayaran() {
+    if (_isSubmitting) return;
     if (_metode == 'Tunai' && _uangDiterima < widget.totalTagihan) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -91,6 +93,8 @@ class _PembayaranScreenState extends State<PembayaranScreen> {
       );
       return;
     }
+
+    setState(() => _isSubmitting = true);
 
     // Otomatis kurangi stok setiap barang yang terjual di BarangStore & Supabase
     for (var item in widget.items) {
@@ -480,7 +484,7 @@ class _PembayaranScreenState extends State<PembayaranScreen> {
                   SizedBox(
                     height: 56,
                     child: ElevatedButton(
-                      onPressed: _selesaikanPembayaran,
+                      onPressed: _isSubmitting ? null : _selesaikanPembayaran,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: _hijauAksi,
                         foregroundColor: Colors.white,

@@ -23,7 +23,6 @@ class _BarangMasukScreenState extends State<BarangMasukScreen> {
   static const Color _hijauMuda = Color(0xFFE3EFE8);
   static const Color _abuTeks = Color(0xFF6E7468);
   static const Color _borderGaris = Color(0xFFE4DCC3);
-  static const Color _borderInput = Color(0xFFCFC7AA);
   static const Color _kuningAksen = Color(0xFFF8B62B);
   static const Color _merahAksen = Color(0xFFC8401E);
 
@@ -380,7 +379,7 @@ class _BarangMasukScreenState extends State<BarangMasukScreen> {
                   style: GoogleFonts.inter(fontSize: 11, color: _abuTeks),
                 ),
                 if (item.noFaktur != null) ...[
-                  Text(' • ', style: TextStyle(color: _abuTeks)),
+                  const Text(' • ', style: TextStyle(color: _abuTeks)),
                   Text(
                     item.noFaktur!,
                     style: GoogleFonts.inter(fontSize: 11, color: _abuTeks),

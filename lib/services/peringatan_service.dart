@@ -81,13 +81,10 @@ class PeringatanService {
   }
 
   Future<void> _tampilkanHeadsUpSistem({
-    required String dedupKey,
+    required int notificationId,
     required String judul,
     required String pesan,
   }) async {
-    if (_sentOsNotifKeys.contains(dedupKey)) return;
-    _sentOsNotifKeys.add(dedupKey);
-
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
 
     await init();
@@ -100,13 +97,14 @@ class PeringatanService {
         priority: Priority.max,
         playSound: true,
         enableVibration: true,
+        onlyAlertOnce: false,
         ticker: judul,
         visibility: NotificationVisibility.public,
         category: AndroidNotificationCategory.reminder,
         styleInformation: BigTextStyleInformation(pesan),
       );
       await _plugin.show(
-        id: dedupKey.hashCode & 0x7FFFFFFF,
+        id: notificationId,
         title: judul,
         body: pesan,
         notificationDetails: NotificationDetails(android: androidDetails),
@@ -116,7 +114,29 @@ class PeringatanService {
     }
   }
 
-  /// Menjalankan pemindaian seluruh barang di toko
+  Future<void> _batalkanNotifSistem(int notificationId) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      await _plugin.cancel(id: notificationId);
+    } catch (_) {}
+  }
+
+  /// Kirim notifikasi sistem instan (misal saat ada balasan laporan / laporan baru)
+  Future<void> tampilkanNotifLaporan({
+    required String keyId,
+    required String judul,
+    required String pesan,
+  }) async {
+    if (_sentOsNotifKeys.contains(keyId)) return;
+    _sentOsNotifKeys.add(keyId);
+    await _tampilkanHeadsUpSistem(
+      notificationId: keyId.hashCode & 0x7FFFFFFF,
+      judul: judul,
+      pesan: pesan,
+    );
+  }
+
+  /// Menjalankan pemindaian seluruh barang di toko tanpa menumpuk notifikasi lama
   void periksaSemuaPeringatan() {
     final cfg = PengaturanStore.instance.pengaturan;
     final barangList = BarangStore.instance.semua;
@@ -125,7 +145,10 @@ class PeringatanService {
     PeringatanAlert? alertTerpenting;
 
     for (final b in barangList) {
-      // ── 1. Cek Kedaluwarsa: <= 3 hari (atau sesuai pengaturan warung) ─────
+      final int expOsId = ('exp_item_${b.id}').hashCode & 0x7FFFFFFF;
+      final int stokOsId = ('stok_item_${b.id}').hashCode & 0x7FFFFFFF;
+
+      // ── 1. Cek Kedaluwarsa: <= batasHariExp ───────────────────────────────
       if (cfg.notifKedaluwarsa && b.tglKedaluwarsa != null) {
         final sisaHari = b.sisaHariKedaluwarsa;
         if (sisaHari <= batasHariExp) {
@@ -141,11 +164,9 @@ class PeringatanService {
                 'Tersisa $sisaHari hari sebelum kedaluwarsa. Periksa rak display!';
           }
 
-          final dedupId =
-              'exp_${b.id}_${DateTime.now().year}_${DateTime.now().month}_${DateTime.now().day}';
           final judulExp = 'Peringatan Kedaluwarsa: ${b.nama}';
           final notif = NotifikasiModel(
-            id: dedupId,
+            id: 'exp_item_${b.id}',
             judul: judulExp,
             pesan: statusPesan,
             waktu: DateTime.now(),
@@ -153,38 +174,49 @@ class PeringatanService {
             routeTarget: 'stok',
             isRead: false,
           );
-          NotifikasiStore.instance.tambahNotifikasi(notif);
-          _tampilkanHeadsUpSistem(
-            dedupKey: dedupId,
-            judul: judulExp,
-            pesan: statusPesan,
-          );
-
-          alertTerpenting ??= PeringatanAlert(
-            id: notif.id,
-            judul: 'Peringatan Kedaluwarsa',
-            pesan: '${b.nama} — $statusPesan',
+          final isUpdated =
+              NotifikasiStore.instance.sinkronNotifikasiKedaluwarsaBarang(
+            barangId: b.id,
             namaBarang: b.nama,
-            isKedaluwarsa: true,
-            sisa: sisaHari,
-            waktu: DateTime.now(),
+            notifBaru: notif,
           );
+          if (isUpdated) {
+            _tampilkanHeadsUpSistem(
+              notificationId: expOsId,
+              judul: judulExp,
+              pesan: statusPesan,
+            );
+            alertTerpenting ??= PeringatanAlert(
+              id: notif.id,
+              judul: 'Peringatan Kedaluwarsa',
+              pesan: '${b.nama} — $statusPesan',
+              namaBarang: b.nama,
+              isKedaluwarsa: true,
+              sisa: sisaHari,
+              waktu: DateTime.now(),
+            );
+          }
+        } else {
+          NotifikasiStore.instance.sinkronNotifikasiKedaluwarsaBarang(
+            barangId: b.id,
+            namaBarang: b.nama,
+            notifBaru: null,
+          );
+          _batalkanNotifSistem(expOsId);
         }
       }
 
-      // ── 2. Cek Stok Menipis: stok <= batasMin (default 10) ────────────────
+      // ── 2. Cek Stok Menipis: stok <= batasMin ─────────────────────────────
       final batasStok = b.batasMin > 0 ? b.batasMin : cfg.batasStokDefault;
       if (cfg.notifStokMenipis && b.stok <= batasStok) {
         final String statusPesan = b.stok == 0
             ? 'Stok ${b.nama} kosong (0 ${b.satuan})! Segera restok.'
             : 'Sisa stok ${b.nama} tinggal ${b.stok} ${b.satuan} (batas min. $batasStok). Segera tambah ke Rencana Belanja.';
 
-        final dedupId =
-            'stok_${b.id}_${b.stok}_${DateTime.now().year}_${DateTime.now().month}_${DateTime.now().day}';
         final judulStok =
             b.stok == 0 ? 'Stok Habis: ${b.nama}' : 'Stok Menipis: ${b.nama}';
         final notif = NotifikasiModel(
-          id: dedupId,
+          id: 'stok_item_${b.id}',
           judul: judulStok,
           pesan: statusPesan,
           waktu: DateTime.now(),
@@ -192,22 +224,34 @@ class PeringatanService {
           routeTarget: 'stok',
           isRead: false,
         );
-        NotifikasiStore.instance.tambahNotifikasi(notif);
-        _tampilkanHeadsUpSistem(
-          dedupKey: dedupId,
-          judul: judulStok,
-          pesan: statusPesan,
-        );
-
-        alertTerpenting ??= PeringatanAlert(
-          id: notif.id,
-          judul: b.stok == 0 ? 'Stok Habis!' : 'Stok Menipis (≤ $batasStok)',
-          pesan: statusPesan,
+        final isUpdated = NotifikasiStore.instance.sinkronNotifikasiStokBarang(
+          barangId: b.id,
           namaBarang: b.nama,
-          isKedaluwarsa: false,
-          sisa: b.stok,
-          waktu: DateTime.now(),
+          notifBaru: notif,
         );
+        if (isUpdated) {
+          _tampilkanHeadsUpSistem(
+            notificationId: stokOsId,
+            judul: judulStok,
+            pesan: statusPesan,
+          );
+          alertTerpenting ??= PeringatanAlert(
+            id: notif.id,
+            judul: b.stok == 0 ? 'Stok Habis!' : 'Stok Menipis (≤ $batasStok)',
+            pesan: statusPesan,
+            namaBarang: b.nama,
+            isKedaluwarsa: false,
+            sisa: b.stok,
+            waktu: DateTime.now(),
+          );
+        }
+      } else {
+        NotifikasiStore.instance.sinkronNotifikasiStokBarang(
+          barangId: b.id,
+          namaBarang: b.nama,
+          notifBaru: null,
+        );
+        _batalkanNotifSistem(stokOsId);
       }
     }
 

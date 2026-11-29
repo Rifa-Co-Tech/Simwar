@@ -129,42 +129,29 @@ class _RegisterScreen1State extends State<RegisterScreen1> {
                 ),
                 const SizedBox(height: 24),
 
-                // ── Lingkaran Tambah Foto ─────────────────────
+                // ── Ikon Profil Pemilik Minimalis ──────────────
                 Center(
-                  child: Column(
-                    children: [
-                      Container(
-                        width: 80,
-                        height: 80,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFE4EDE7),
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: const Color(0xFF2D6A4F).withOpacity(0.4),
-                            width: 1.5,
-                          ),
-                        ),
-                        child: const Center(
-                          child: Icon(
-                            Icons.crop_free_rounded,
-                            size: 32,
-                            color: _hijauTua,
-                          ),
-                        ),
+                  child: Container(
+                    width: 68,
+                    height: 68,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE4EDE7),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: const Color(0xFF2D6A4F).withValues(alpha: 0.35),
+                        width: 1.5,
                       ),
-                      const SizedBox(height: 6),
-                      const Text(
-                        'Tambah foto',
-                        style: TextStyle(
-                          color: _hijauTua,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                        ),
+                    ),
+                    child: const Center(
+                      child: Icon(
+                        Icons.storefront_rounded,
+                        size: 30,
+                        color: _hijauTua,
                       ),
-                    ],
+                    ),
                   ),
                 ),
-                const SizedBox(height: 24),
+                const SizedBox(height: 20),
 
                 // ── Input: Nama Lengkap ───────────────────────
                 _buildFieldLabel('Nama lengkap'),

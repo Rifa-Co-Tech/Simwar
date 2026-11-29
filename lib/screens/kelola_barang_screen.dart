@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../models/barang_model.dart';
 import '../models/pengguna_model.dart';
+import '../services/cloud_sync_service.dart';
 import '../utils/formatters.dart';
 import '../widgets/barcode_widget.dart';
+import '../widgets/produk_image_widget.dart';
 import 'tambah_barang_screen.dart';
 
 /// SIMWAR — Kelola Barang & Katalog Warung
@@ -34,15 +35,32 @@ class _KelolaBarangScreenState extends State<KelolaBarangScreen> {
     'Makanan',
     'Minuman',
     'Sembako',
+    'Rokok',
     'Alat mandi',
     'Skincare',
     'Lainnya',
   ];
 
   @override
+  void initState() {
+    super.initState();
+    CloudSyncService.instance.dataVersion.addListener(_onCloudSync);
+  }
+
+  @override
   void dispose() {
+    CloudSyncService.instance.dataVersion.removeListener(_onCloudSync);
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  void _onCloudSync() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _refresh() async {
+    await BarangStore.instance.sinkronkanDariSupabase();
+    if (mounted) setState(() {});
   }
 
   List<BarangModel> get _daftarBarang {
@@ -63,7 +81,14 @@ class _KelolaBarangScreenState extends State<KelolaBarangScreen> {
     if (k == p) return true;
     if (p == 'skincare' && k.contains('kosmetik')) return true;
     if (p == 'lainnya' &&
-        !const {'makanan', 'minuman', 'sembako', 'alat mandi', 'skincare'}.contains(k) &&
+        !const {
+          'makanan',
+          'minuman',
+          'sembako',
+          'rokok',
+          'alat mandi',
+          'skincare',
+        }.contains(k) &&
         !k.contains('kosmetik')) {
       return true;
     }
@@ -99,9 +124,14 @@ class _KelolaBarangScreenState extends State<KelolaBarangScreen> {
         ),
       ),
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(24, 16, 24, 90 + MediaQuery.paddingOf(context).bottom),
-          physics: const BouncingScrollPhysics(),
+        child: RefreshIndicator(
+          onRefresh: _refresh,
+          color: _hijauAksi,
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(24, 16, 24, 90 + MediaQuery.paddingOf(context).bottom),
+            physics: const AlwaysScrollableScrollPhysics(
+              parent: BouncingScrollPhysics(),
+            ),
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
@@ -247,6 +277,7 @@ class _KelolaBarangScreenState extends State<KelolaBarangScreen> {
             ),
           ),
         ),
+        ),
       ),
     );
   }
@@ -262,21 +293,11 @@ class _KelolaBarangScreenState extends State<KelolaBarangScreen> {
       ),
       child: Row(
         children: [
-          // Thumbnail Tile
-          Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              color: const Color(0xFFEFE8D2),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Center(
-              child: SvgPicture.asset(
-                'assets/icons/ikon-stok-24x24-23794F.svg',
-                width: 24,
-                height: 24,
-              ),
-            ),
+          // Thumbnail Foto Produk Asli / Fallback Ikon
+          ProdukThumbnail(
+            fotoPath: b.fotoPath,
+            size: 52,
+            borderRadius: 12,
           ),
           const SizedBox(width: 12),
           // Info Barang
@@ -295,17 +316,19 @@ class _KelolaBarangScreenState extends State<KelolaBarangScreen> {
                 const SizedBox(height: 2),
                 Text(
                   b.barcode.isNotEmpty
-                      ? '${b.barcode} · ${SimwarFormatter.rupiah(b.hargaJual)}'
-                      : SimwarFormatter.rupiah(b.hargaJual),
+                      ? '${b.kategori} · ${SimwarFormatter.rupiah(b.hargaJual)} · ${b.barcode}'
+                      : '${b.kategori} · ${SimwarFormatter.rupiah(b.hargaJual)}',
                   style: GoogleFonts.inter(
                     fontSize: 11,
-                    fontWeight: FontWeight.w400,
+                    fontWeight: FontWeight.w500,
                     color: _abuTeks,
                   ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  'Stok ${b.stok}',
+                  'Stok ${b.stok} ${b.satuan}',
                   style: GoogleFonts.inter(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,

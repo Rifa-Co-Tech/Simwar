@@ -36,6 +36,7 @@ class _CatatBarangMasukScreenState extends State<CatatBarangMasukScreen> {
   DateTime _tglJatuhTempo = DateTime.now().add(const Duration(days: 7));
 
   final List<BarangMasukItem> _items = [];
+  bool _isSubmitting = false;
 
   // Pemasok umum untuk shortcut klik cepat
   final List<String> _distributorCepat = [
@@ -515,7 +516,7 @@ class _CatatBarangMasukScreenState extends State<CatatBarangMasukScreen> {
                     width: double.infinity,
                     height: 50,
                     child: ElevatedButton(
-                      onPressed: _simpanBarangMasuk,
+                      onPressed: _isSubmitting ? null : _simpanBarangMasuk,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: _hijauAksi,
                         foregroundColor: Colors.white,
@@ -899,6 +900,7 @@ class _CatatBarangMasukScreenState extends State<CatatBarangMasukScreen> {
   }
 
   void _simpanBarangMasuk() {
+    if (_isSubmitting) return;
     if (_pemasokCtrl.text.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -918,6 +920,8 @@ class _CatatBarangMasukScreenState extends State<CatatBarangMasukScreen> {
       );
       return;
     }
+
+    setState(() => _isSubmitting = true);
 
     final newBarangMasuk = BarangMasukModel(
       id: 'BM-${DateTime.now().year}${DateTime.now().month.toString().padLeft(2, '0')}${DateTime.now().day.toString().padLeft(2, '0')}-${DateTime.now().millisecondsSinceEpoch % 1000}',

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../services/storage_scope.dart';
 import 'barang_model.dart';
 
@@ -15,9 +16,9 @@ class BarangMasukItem {
   final String barangId;
   final String namaBarang;
   final int jumlah;
-  final String satuan; // 'pcs', 'dus', 'renceng', 'pack', 'karton', 'bungkus'
-  final int hargaBeli; // atau harga setor titipan
-  final int? hargaJual; // harga jual eceran warung
+  final String satuan;
+  final int hargaBeli;
+  final int? hargaJual;
 
   BarangMasukItem({
     required this.barangId,
@@ -57,16 +58,15 @@ class BarangMasukModel {
   final String id;
   final DateTime tanggal;
   final JenisBarangMasuk jenis;
-  final String namaPemasok; // Nama Distributor atau Nama Penitip
-  final String? noFaktur; // No Invoice atau No HP Penitip
+  final String namaPemasok;
+  final String? noFaktur;
   final List<BarangMasukItem> items;
   final int totalNilai;
   StatusBayarPasokan statusBayar;
-  final DateTime? jatuhTempo; // jika tempo
+  final DateTime? jatuhTempo;
   final String? catatan;
-  final String dicatatOleh; // 'Pemilik' atau nama Penjaga
+  final String dicatatOleh;
 
-  // Khusus Konsinyasi Titipan Warga
   int? sisaRetur;
   bool sudahDisetorKePenitip;
 
@@ -115,7 +115,8 @@ class BarangMasukModel {
     if (rawItems is List) {
       for (var it in rawItems) {
         if (it is Map) {
-          parsedItems.add(BarangMasukItem.fromMap(Map<String, dynamic>.from(it)));
+          parsedItems
+              .add(BarangMasukItem.fromMap(Map<String, dynamic>.from(it)));
         }
       }
     }
@@ -132,7 +133,8 @@ class BarangMasukModel {
 
     return BarangMasukModel(
       id: (map['id'] ?? '').toString(),
-      tanggal: DateTime.tryParse(map['tanggal']?.toString() ?? '') ?? DateTime.now(),
+      tanggal: DateTime.tryParse(map['tanggal']?.toString() ?? '') ??
+          DateTime.now(),
       jenis: jenisVal,
       namaPemasok: (map['nama_pemasok'] ?? '').toString(),
       noFaktur: map['no_faktur']?.toString(),
@@ -150,7 +152,7 @@ class BarangMasukModel {
   }
 }
 
-/// Store transaksi barang masuk & pasokan dengan persistensi SharedPreferences
+/// Store transaksi barang masuk & pasokan dengan dual-persistence (SharedPreferences + Supabase Cloud)
 class BarangMasukStore {
   static final BarangMasukStore instance = BarangMasukStore._internal();
   factory BarangMasukStore() => instance;
@@ -179,8 +181,9 @@ class BarangMasukStore {
         .fold(0, (sum, item) => sum + item.totalNilai);
   }
 
-  int get titipanAktifCount =>
-      _list.where((item) => item.isTitipan && !item.sudahDisetorKePenitip).length;
+  int get titipanAktifCount => _list
+      .where((item) => item.isTitipan && !item.sudahDisetorKePenitip)
+      .length;
 
   int get fakturTempoCount =>
       _list.where((item) => item.statusBayar == StatusBayarPasokan.tempo).length;
@@ -196,28 +199,97 @@ class BarangMasukStore {
   }
 
   Future<void> muatDariLocalStorage() async {
-    _list.clear();
     try {
       final prefs = await SharedPreferences.getInstance();
       final jsonStr = prefs.getString(_keyLocal);
+      final List<BarangMasukModel> loaded = [];
+      final Set<String> seen = {};
       if (jsonStr != null && jsonStr.isNotEmpty) {
         final decoded = jsonDecode(jsonStr);
         if (decoded is List) {
           for (var item in decoded) {
             if (item is Map) {
-              _list.add(BarangMasukModel.fromMap(Map<String, dynamic>.from(item)));
+              final model =
+                  BarangMasukModel.fromMap(Map<String, dynamic>.from(item));
+              if (model.id.isNotEmpty && seen.contains(model.id)) continue;
+              if (model.id.isNotEmpty) seen.add(model.id);
+              loaded.add(model);
             }
           }
         }
       }
+      _list
+        ..clear()
+        ..addAll(loaded);
     } catch (e) {
       debugPrint('Gagal muat barang masuk dari SharedPreferences: $e');
     }
   }
 
+  Map<String, dynamic> _toCloudRow(BarangMasukModel m, String scope) {
+    return {
+      ...m.toMap(),
+      'owner_phone': scope,
+      'updated_at': DateTime.now().toIso8601String(),
+    };
+  }
+
+  Future<void> _upsertCloud(BarangMasukModel m) async {
+    final scope = StorageScope.activeScope;
+    if (scope.isEmpty || scope == 'default') return;
+    try {
+      await Supabase.instance.client
+          .from('simwar_barang_masuk')
+          .upsert(_toCloudRow(m, scope));
+    } catch (e) {
+      debugPrint('Sync barang masuk ke cloud dilewati: $e');
+    }
+  }
+
+  Future<bool> sinkronkanDariCloud() async {
+    final scope = StorageScope.activeScope;
+    if (scope.isEmpty || scope == 'default') return false;
+    try {
+      final rows = await Supabase.instance.client
+          .from('simwar_barang_masuk')
+          .select()
+          .eq('owner_phone', scope)
+          .order('tanggal', ascending: false);
+
+      if (rows.isNotEmpty) {
+        final List<BarangMasukModel> cloudList = [];
+        final Set<String> seen = {};
+        for (final row in rows) {
+          final m = BarangMasukModel.fromMap(Map<String, dynamic>.from(row));
+          if (m.id.isNotEmpty && seen.contains(m.id)) continue;
+          if (m.id.isNotEmpty) seen.add(m.id);
+          cloudList.add(m);
+        }
+        _list
+          ..clear()
+          ..addAll(cloudList);
+        await simpanKeLocalStorage();
+        return true;
+      }
+
+      if (_list.isNotEmpty) {
+        final payload = _list.map((m) => _toCloudRow(m, scope)).toList();
+        await Supabase.instance.client
+            .from('simwar_barang_masuk')
+            .upsert(payload);
+      }
+      return true;
+    } catch (e) {
+      debugPrint('Cloud simwar_barang_masuk belum aktif/offline: $e');
+      return false;
+    }
+  }
+
   void tambahBarangMasuk(BarangMasukModel model) {
+    _list.removeWhere((b) => b.id == model.id);
     _list.insert(0, model);
     simpanKeLocalStorage();
+    _upsertCloud(model);
 
     // Otomatis update / sinkronisasi stok di BarangStore
     for (var item in model.items) {
@@ -229,7 +301,6 @@ class BarangMasukStore {
         existing.stok += item.jumlah;
         BarangStore.instance.ubahBarangAsync(existing);
       } else {
-        // Jika belum ada di katalog, daftarkan otomatis
         final newBarang = BarangModel(
           id: item.barangId.isNotEmpty
               ? item.barangId
@@ -260,6 +331,7 @@ class BarangMasukStore {
       _list[idx].sudahDisetorKePenitip = true;
       _list[idx].statusBayar = StatusBayarPasokan.lunas;
       simpanKeLocalStorage();
+      _upsertCloud(_list[idx]);
     }
   }
 
@@ -268,6 +340,7 @@ class BarangMasukStore {
     if (idx != -1) {
       _list[idx].statusBayar = StatusBayarPasokan.lunas;
       simpanKeLocalStorage();
+      _upsertCloud(_list[idx]);
     }
   }
 }

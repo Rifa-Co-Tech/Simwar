@@ -3,6 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:share_plus/share_plus.dart';
 import '../models/barang_masuk_model.dart';
 import '../models/barang_model.dart';
+import '../models/pengaturan_warung_model.dart';
 import '../models/pengguna_model.dart';
 import '../utils/formatters.dart';
 
@@ -1007,11 +1008,12 @@ class _KelolaTitipanScreenState extends State<KelolaTitipanScreen> {
 
   // ── Share / Kirim Rekap ke WhatsApp ───────────────────────────────────────
   void _bagikanKeWhatsApp(BarangMasukModel item, int totalSetor, int totalUntung) {
+    final namaWarung = PengaturanStore.instance.pengaturan.namaWarung;
     final buffer = StringBuffer();
-    buffer.writeln('📋 *REKAP TITIPAN KONSINYASI WARUNG AZZAM*');
+    buffer.writeln('*REKAP TITIPAN KONSINYASI ${namaWarung.toUpperCase()}*');
     buffer.writeln('----------------------------------------');
-    buffer.writeln('👤 *Mitra:* ${item.namaPemasok}');
-    buffer.writeln('📅 *Tanggal:* ${SimwarFormatter.tanggal(item.tanggal)}');
+    buffer.writeln('Mitra: ${item.namaPemasok}');
+    buffer.writeln('Tanggal: ${SimwarFormatter.tanggal(item.tanggal)}');
     buffer.writeln('----------------------------------------');
 
     for (var it in item.items) {
@@ -1038,9 +1040,9 @@ class _KelolaTitipanScreenState extends State<KelolaTitipanScreen> {
     }
 
     buffer.writeln('----------------------------------------');
-    buffer.writeln('💵 *TOTAL HAK SETOR:* ${SimwarFormatter.rupiah(totalSetor)}');
+    buffer.writeln('*TOTAL HAK SETOR:* ${SimwarFormatter.rupiah(totalSetor)}');
     buffer.writeln('Status: ${item.sudahDisetorKePenitip ? "Lunas Disetor" : "Siap Diambil/Disetor Sore Ini"}');
-    buffer.writeln('\n_Terima kasih atas kerja samanya dengan Warung Azzam!_');
+    buffer.writeln('\n_Terima kasih atas kerja samanya dengan $namaWarung._');
 
     Share.share(
       buffer.toString(),

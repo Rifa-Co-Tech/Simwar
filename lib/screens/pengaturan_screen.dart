@@ -4,6 +4,7 @@ import '../models/barang_model.dart';
 import '../models/pengaturan_warung_model.dart';
 import '../models/pengguna_model.dart';
 import '../services/auth_service.dart';
+import '../services/cloud_sync_service.dart';
 import '../services/session_data_service.dart';
 import 'login_screen.dart';
 import 'register_screen_1.dart';
@@ -27,12 +28,12 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
   static const Color _hijauMuda = Color(0xFFE3EFE8);
   static const Color _abuTeks = Color(0xFF6E7468);
   static const Color _borderGaris = Color(0xFFE4DCC3);
-  static const Color _borderInput = Color(0xFFCFC7AA);
   static const Color _kuningAksen = Color(0xFFF8B62B);
   static const Color _merahAksen = Color(0xFFC8401E);
 
   late PenggunaModel _user;
   final PengaturanWarungModel _cfg = PengaturanStore.instance.pengaturan;
+  bool _isSyncingNow = false;
 
   bool get _isPemilik => _user.peran.toLowerCase() == 'pemilik';
 
@@ -237,21 +238,58 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
                   ],
                 ),
                 const SizedBox(height: 10),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text('Database Cloud', style: GoogleFonts.inter(fontSize: 13, color: _hijauTua)),
-                    Row(
+                ValueListenableBuilder<bool>(
+                  valueListenable: CloudSyncService.instance.isCloudConnected,
+                  builder: (_, connected, __) {
+                    return Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Icon(Icons.circle, size: 8, color: Colors.green),
-                        const SizedBox(width: 6),
-                        Text(
-                          'Supabase Terhubung',
-                          style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w600, color: _hijauAksi),
+                        Text('Sinkronisasi Cloud', style: GoogleFonts.inter(fontSize: 13, color: _hijauTua)),
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.circle,
+                              size: 8,
+                              color: connected ? _hijauAksi : _kuningAksen,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              connected ? 'Online (Multi-HP Aktif)' : 'Mode Lokal (Menunggu Cloud)',
+                              style: GoogleFonts.inter(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: connected ? _hijauAksi : _abuTeks,
+                              ),
+                            ),
+                          ],
                         ),
                       ],
-                    ),
-                  ],
+                    );
+                  },
+                ),
+                const Divider(color: _borderGaris, height: 20),
+                _buildActionRow(
+                  title: _isSyncingNow ? 'Menyinkronkan data...' : 'Sinkronkan Data Sekarang',
+                  subtitle: 'Tarik & perbarui seluruh data warung dari Supabase',
+                  onTap: _isSyncingNow
+                      ? () {}
+                      : () async {
+                          final messenger = ScaffoldMessenger.of(context);
+                          setState(() => _isSyncingNow = true);
+                          final ok = await CloudSyncService.instance.syncAll();
+                          if (!mounted) return;
+                          setState(() => _isSyncingNow = false);
+                          messenger.showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                ok
+                                    ? 'Semua data warung berhasil disinkronkan dari Cloud.'
+                                    : 'Belum terhubung ke tabel Cloud Supabase. Pastikan koneksi internet & SQL setup sudah aktif.',
+                              ),
+                              backgroundColor: ok ? _hijauAksi : _kuningAksen,
+                            ),
+                          );
+                        },
                 ),
               ],
             ),
@@ -755,7 +793,7 @@ class _PengaturanScreenState extends State<PengaturanScreen> {
           style: GoogleFonts.inter(fontWeight: FontWeight.bold, color: _hijauTua),
         ),
         content: Text(
-          'Anda akan diarahkan kembali ke halaman login SIMWAR Warung Azzam.',
+          'Anda akan diarahkan kembali ke halaman login SIMWAR.',
           style: GoogleFonts.inter(fontSize: 13, color: _abuTeks),
         ),
         actions: [

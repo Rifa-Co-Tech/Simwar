@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../models/analisis_laba_model.dart';
+import '../models/pengaturan_warung_model.dart';
 import '../models/transaksi_model.dart';
 
 /// SIMWAR — Layanan Ekspor Spreadsheet Excel (.xlsx) Resmi Warung
@@ -18,10 +19,11 @@ class ExcelExportService {
       final excel = Excel.createExcel();
 
       // ── SHEET 1: Ringkasan Eksekutif ──────────────────────────────────────
+      final namaWarung = PengaturanStore.instance.pengaturan.namaWarung;
       final sheetRingkasan = excel['Ringkasan'];
       excel.setDefaultSheet('Ringkasan');
 
-      sheetRingkasan.appendRow([TextCellValue('LAPORAN PENJUALAN & KEUANGAN WARUNG AZZAM')]);
+      sheetRingkasan.appendRow([TextCellValue('LAPORAN PENJUALAN & KEUANGAN ${namaWarung.toUpperCase()}')]);
       sheetRingkasan.appendRow([TextCellValue('Sistem Informasi Manajemen Warung (SIMWAR)')]);
       sheetRingkasan.appendRow([TextCellValue('Periode Laporan:'), TextCellValue(periode)]);
       sheetRingkasan.appendRow([TextCellValue('Tanggal Unduh:'), TextCellValue(DateTime.now().toString().split('.')[0])]);
@@ -101,15 +103,16 @@ class ExcelExportService {
 
       // Di Android / iOS / Desktop: simpan ke berkas dokumen
       final dir = await getApplicationDocumentsDirectory();
-      final filePath = '${dir.path}/Laporan_SIMWAR_Warung_Azzam.xlsx';
+      final safeName = namaWarung.replaceAll(RegExp(r'[^a-zA-Z0-9]+'), '_');
+      final filePath = '${dir.path}/Laporan_SIMWAR_$safeName.xlsx';
       final file = File(filePath);
       await file.writeAsBytes(bytes);
 
       // Bagikan langsung via native Android Share Sheet (WhatsApp, Email, Drive, Excel Viewer)
       await Share.shareXFiles(
         [XFile(file.path, mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')],
-        text: '📊 Laporan Keuangan SIMWAR Warung Azzam (.xlsx)',
-        subject: 'Laporan Keuangan Warung Azzam',
+        text: 'Laporan Keuangan SIMWAR - $namaWarung (.xlsx)',
+        subject: 'Laporan Keuangan $namaWarung',
       );
 
       return file;

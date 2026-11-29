@@ -156,32 +156,50 @@ class AuthService {
     return [];
   }
 
-  /// Ambil daftar akun tim (penjaga/pemilik) milik warung aktif saat ini
+  /// Ambil daftar akun tim (penjaga/pemilik) milik warung aktif saat ini (Cloud + Lokal)
   Future<List<PenggunaModel>> getTeamAccounts({String? peranFilter}) async {
     final List<PenggunaModel> result = [];
     final currentScope = _activeScopeKey;
 
+    void addIfMatch(PenggunaModel u) {
+      if (peranFilter != null &&
+          u.peran.toLowerCase() != peranFilter.toLowerCase()) {
+        return;
+      }
+      if (currentScope != 'default' && computeScopeKey(u) != currentScope) {
+        return;
+      }
+      final cleanHp = normalizePhone(u.nomorHp);
+      final exists = result.any(
+        (x) =>
+            normalizePhone(x.nomorHp) == cleanHp &&
+            x.peran.toLowerCase() == u.peran.toLowerCase(),
+      );
+      if (!exists) {
+        result.add(u);
+      }
+    }
+
+    // 1. Ambil dari Supabase Cloud jika kolom owner_phone sudah aktif
+    if (currentScope.isNotEmpty && currentScope != 'default') {
+      try {
+        final cloudRows = await _client
+            .from('pengguna')
+            .select()
+            .eq('owner_phone', currentScope)
+            .eq('status_aktif', true);
+        for (final row in cloudRows) {
+          addIfMatch(PenggunaModel.fromMap(Map<String, dynamic>.from(row)));
+        }
+      } catch (_) {}
+    }
+
+    // 2. Gabungkan dengan cache akun lokal
     try {
       final prefs = await SharedPreferences.getInstance();
       final localRows = await _loadLocalAccountsRaw(prefs);
       for (var row in localRows) {
-        final u = PenggunaModel.fromMap(row);
-        if (peranFilter != null &&
-            u.peran.toLowerCase() != peranFilter.toLowerCase()) {
-          continue;
-        }
-        if (currentScope != 'default' && computeScopeKey(u) != currentScope) {
-          continue;
-        }
-        final cleanHp = normalizePhone(u.nomorHp);
-        final exists = result.any(
-          (x) =>
-              normalizePhone(x.nomorHp) == cleanHp &&
-              x.peran.toLowerCase() == u.peran.toLowerCase(),
-        );
-        if (!exists) {
-          result.add(u);
-        }
+        addIfMatch(PenggunaModel.fromMap(row));
       }
     } catch (_) {}
 
@@ -216,41 +234,59 @@ class AuthService {
           .eq('nomor_hp', cleanHp)
           .maybeSingle();
 
+      final fullPayload = {
+        'nama': nama.trim(),
+        'password': password,
+        'peran': roleTitle,
+        'status_aktif': true,
+        'owner_phone': effectiveOwner,
+        'nama_warung': effectiveWarung,
+      };
+      final legacyPayload = {
+        'nama': nama.trim(),
+        'password': password,
+        'peran': roleTitle,
+        'status_aktif': true,
+      };
+
+      Map<String, dynamic> dbRow;
       if (existing != null) {
-        final updated = await _client
-            .from('pengguna')
-            .update({
-              'nama': nama.trim(),
-              'password': password,
-              'peran': roleTitle,
-              'status_aktif': true,
-            })
-            .eq('nomor_hp', cleanHp)
-            .select()
-            .single();
-        pengguna = PenggunaModel.fromMap({
-          ...updated,
-          'nama_warung': effectiveWarung,
-          'owner_phone': effectiveOwner,
-        });
+        try {
+          dbRow = await _client
+              .from('pengguna')
+              .update(fullPayload)
+              .eq('nomor_hp', cleanHp)
+              .select()
+              .single();
+        } catch (_) {
+          dbRow = await _client
+              .from('pengguna')
+              .update(legacyPayload)
+              .eq('nomor_hp', cleanHp)
+              .select()
+              .single();
+        }
       } else {
-        final inserted = await _client
-            .from('pengguna')
-            .insert({
-              'nama': nama.trim(),
-              'nomor_hp': cleanHp,
-              'password': password,
-              'peran': roleTitle,
-              'status_aktif': true,
-            })
-            .select()
-            .single();
-        pengguna = PenggunaModel.fromMap({
-          ...inserted,
-          'nama_warung': effectiveWarung,
-          'owner_phone': effectiveOwner,
-        });
+        try {
+          dbRow = await _client
+              .from('pengguna')
+              .insert({'nomor_hp': cleanHp, ...fullPayload})
+              .select()
+              .single();
+        } catch (_) {
+          dbRow = await _client
+              .from('pengguna')
+              .insert({'nomor_hp': cleanHp, ...legacyPayload})
+              .select()
+              .single();
+        }
       }
+
+      pengguna = PenggunaModel.fromMap({
+        ...dbRow,
+        'nama_warung': (dbRow['nama_warung'] ?? effectiveWarung).toString(),
+        'owner_phone': (dbRow['owner_phone'] ?? effectiveOwner).toString(),
+      });
     } catch (e) {
       debugPrint('Gagal registrasi ke Supabase (simpan lokal): $e');
     }
@@ -343,17 +379,45 @@ class AuthService {
       }
 
       if (response != null) {
-        // Cek apakah ada owner_phone / nama_warung tersimpan di cache lokal untuk akun ini
+        // Prioritaskan owner_phone & nama_warung langsung dari Supabase Cloud (Multi-HP)
+        String savedOwner = (response['owner_phone'] ?? '').toString().trim();
+        String savedWarung = (response['nama_warung'] ?? '').toString().trim();
+
         final prefs = await SharedPreferences.getInstance();
         final localRows = await _loadLocalAccountsRaw(prefs);
-        String savedOwner = '';
-        String savedWarung = '';
         for (var row in localRows) {
           final rowHp = normalizePhone((row['nomor_hp'] ?? '').toString());
-          if (rowHp == cleanHp || rowHp == rawHp) {
-            savedOwner = (row['owner_phone'] ?? '').toString();
-            savedWarung = (row['nama_warung'] ?? '').toString();
+          final rowPeran = (row['peran'] ?? '').toString().toLowerCase();
+          if ((rowHp == cleanHp || rowHp == rawHp) &&
+              rowPeran == peran.toLowerCase()) {
+            if (savedOwner.isEmpty) {
+              savedOwner = (row['owner_phone'] ?? '').toString();
+            }
+            if (savedWarung.isEmpty) {
+              savedWarung = (row['nama_warung'] ?? '').toString();
+            }
             break;
+          }
+        }
+        // Fallback: jika Penjaga login di HP yang sudah punya akun Pemilik terdaftar, tautkan ke warung Pemilik tersebut
+        if (peran.toLowerCase() != 'pemilik' && savedOwner.trim().isEmpty) {
+          final regOwnerHp = prefs.getString(_keyRegisteredPemilikPhone) ?? '';
+          if (regOwnerHp.trim().isNotEmpty) {
+            savedOwner = normalizePhone(regOwnerHp);
+          } else {
+            for (var row in localRows) {
+              if ((row['peran'] ?? '').toString().toLowerCase() == 'pemilik') {
+                final hpPemilik =
+                    normalizePhone((row['nomor_hp'] ?? '').toString());
+                if (hpPemilik.isNotEmpty) {
+                  savedOwner = hpPemilik;
+                  if (savedWarung.isEmpty) {
+                    savedWarung = (row['nama_warung'] ?? '').toString();
+                  }
+                  break;
+                }
+              }
+            }
           }
         }
         final user = PenggunaModel.fromMap({
@@ -384,7 +448,15 @@ class AuthService {
             rowPwd == password &&
             rowPeran.toLowerCase() == peran.toLowerCase() &&
             active) {
-          final user = PenggunaModel.fromMap(row);
+          final mapCopy = Map<String, dynamic>.from(row);
+          if (peran.toLowerCase() != 'pemilik' &&
+              (mapCopy['owner_phone'] ?? '').toString().trim().isEmpty) {
+            final regOwnerHp = prefs.getString(_keyRegisteredPemilikPhone) ?? '';
+            if (regOwnerHp.trim().isNotEmpty) {
+              mapCopy['owner_phone'] = normalizePhone(regOwnerHp);
+            }
+          }
+          final user = PenggunaModel.fromMap(mapCopy);
           await saveActiveSession(user);
           return user;
         }

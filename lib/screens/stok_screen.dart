@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../models/barang_model.dart';
 import '../models/pengguna_model.dart';
+import '../widgets/produk_image_widget.dart';
 import 'kelola_barang_screen.dart';
 
 /// SIMWAR — Modul Stok: Stok Menipis & Kedaluwarsa (Pemilik & Penjaga)
@@ -28,7 +29,6 @@ class _StokScreenState extends State<StokScreen> {
   static const Color _bgLayar = Color(0xFFF4EFE0);
   static const Color _hijauTua = Color(0xFF14372D);
   static const Color _hijauAksi = Color(0xFF23794F);
-  static const Color _hijauMuda = Color(0xFFE3EFE8);
   static const Color _abuTeks = Color(0xFF6E7468);
   static const Color _borderGaris = Color(0xFFE4DCC3);
   static const Color _borderInput = Color(0xFFCFC7AA);
@@ -42,6 +42,17 @@ class _StokScreenState extends State<StokScreen> {
   void initState() {
     super.initState();
     _activeMainTab = widget.initialTab;
+  }
+
+  @override
+  void didUpdateWidget(covariant StokScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialTab != widget.initialTab) {
+      setState(() {
+        _activeMainTab = widget.initialTab;
+        _subFilter = 'Semua';
+      });
+    }
   }
 
   List<BarangModel> get _listMenipis {
@@ -319,7 +330,9 @@ class _StokScreenState extends State<StokScreen> {
                                 MaterialPageRoute(
                                   builder: (_) => KelolaBarangScreen(pengguna: widget.pengguna),
                                 ),
-                              );
+                              ).then((_) {
+                                if (mounted) setState(() {});
+                              });
                             },
                             style: ElevatedButton.styleFrom(
                               backgroundColor: _kuningAksen,
@@ -401,6 +414,14 @@ class _StokScreenState extends State<StokScreen> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (b.fotoPath != null && b.fotoPath!.trim().isNotEmpty) ...[
+              ProdukThumbnail(
+                fotoPath: b.fotoPath,
+                size: 52,
+                borderRadius: 12,
+              ),
+              const SizedBox(width: 10),
+            ],
             // Badge Angka Sisa
             Container(
               width: 52,
@@ -460,7 +481,7 @@ class _StokScreenState extends State<StokScreen> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Batas min. ${b.batasMin} · sisa ${b.stok} ${b.satuan}',
+                    '${b.kategori} · Batas min. ${b.batasMin} · sisa ${b.stok} ${b.satuan}',
                     style: GoogleFonts.inter(
                       fontSize: 11,
                       fontWeight: FontWeight.w400,
@@ -508,6 +529,14 @@ class _StokScreenState extends State<StokScreen> {
         ),
         child: Row(
           children: [
+            if (b.fotoPath != null && b.fotoPath!.trim().isNotEmpty) ...[
+              ProdukThumbnail(
+                fotoPath: b.fotoPath,
+                size: 52,
+                borderRadius: 12,
+              ),
+              const SizedBox(width: 10),
+            ],
             Container(
               width: 52,
               height: 52,

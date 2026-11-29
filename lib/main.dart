@@ -31,9 +31,8 @@ class SimwarApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    debugPrint('>>> [DEBUG] SimwarApp build() running!');
     return MaterialApp(
-      title: 'SIMWAR Warung Azzam',
+      title: 'SIMWAR',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(

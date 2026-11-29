@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../services/storage_scope.dart';
 
 /// SIMWAR — Model & Store Notifikasi Warung
@@ -107,23 +108,41 @@ class NotifikasiStore {
   }
 
   Future<void> muatDariLocalStorage() async {
-    resetInMemory();
     try {
       final prefs = await SharedPreferences.getInstance();
       final jsonStr = prefs.getString(_keyLocal);
       if (jsonStr != null && jsonStr.isNotEmpty) {
         final decoded = jsonDecode(jsonStr);
         if (decoded is List) {
-          _list.clear();
+          final List<NotifikasiModel> loaded = [];
+          final Set<String> seenIds = {};
+          final Set<String> seenStockTitles = {};
           for (var item in decoded) {
             if (item is Map) {
-              _list.add(
-                NotifikasiModel.fromMap(Map<String, dynamic>.from(item)),
-              );
+              final model =
+                  NotifikasiModel.fromMap(Map<String, dynamic>.from(item));
+              if (model.id.isNotEmpty && seenIds.contains(model.id)) continue;
+              // Bersihkan duplikat notifikasi stok lama untuk barang yang sama
+              if (model.kategori == KategoriNotif.stok &&
+                  (model.judul.startsWith('Stok Menipis:') ||
+                      model.judul.startsWith('Stok Habis:'))) {
+                final namaBrg = model.judul.split(':').skip(1).join(':').trim().toLowerCase();
+                if (namaBrg.isNotEmpty && seenStockTitles.contains(namaBrg)) {
+                  continue;
+                }
+                if (namaBrg.isNotEmpty) seenStockTitles.add(namaBrg);
+              }
+              if (model.id.isNotEmpty) seenIds.add(model.id);
+              loaded.add(model);
             }
           }
+          _list
+            ..clear()
+            ..addAll(loaded.isEmpty ? [_welcomeItem()] : loaded);
+          return;
         }
       }
+      resetInMemory();
     } catch (e) {
       debugPrint('Gagal muat notifikasi dari SharedPreferences: $e');
     }
@@ -148,15 +167,176 @@ class NotifikasiStore {
     final ada = _list.any((n) =>
         n.id == notif.id ||
         (n.judul == notif.judul &&
+            n.pesan == notif.pesan &&
             DateTime.now().difference(n.waktu).inHours < 12));
     if (!ada) {
       _list.insert(0, notif);
       simpanKeLocalStorage();
+      _upsertCloud(notif);
     }
+  }
+
+  /// Sinkronisasi notifikasi stok per barang:
+  /// - Jika stok aman (`notifBaru == null`), hapus notifikasi stok lama barang tsb.
+  /// - Jika stok menipis/habis tapi angka/pesannya masih sama persis, jangan duplikasi & jangan bunyikan ulang.
+  /// - Jika angka stok berubah, hapus notifikasi stok lama barang tsb dan ganti dengan 1 notifikasi terbaru.
+  /// Mengembalikan `true` hanya jika ada perubahan stok yang perlu memicu Heads-Up OS baru.
+  bool sinkronNotifikasiStokBarang({
+    required String barangId,
+    required String namaBarang,
+    required NotifikasiModel? notifBaru,
+  }) {
+    final namaLower = namaBarang.trim().toLowerCase();
+    bool isMatch(NotifikasiModel n) {
+      if (n.kategori != KategoriNotif.stok) return false;
+      if (n.id == 'stok_item_$barangId' || n.id.startsWith('stok_${barangId}_')) {
+        return true;
+      }
+      final j = n.judul.trim().toLowerCase();
+      return j == 'stok menipis: $namaLower' || j == 'stok habis: $namaLower';
+    }
+
+    if (notifBaru == null) {
+      final before = _list.length;
+      _list.removeWhere(isMatch);
+      if (_list.length != before) {
+        simpanKeLocalStorage();
+      }
+      return false;
+    }
+
+    final existing = _list.where(isMatch).toList();
+    if (existing.isNotEmpty &&
+        existing.first.judul == notifBaru.judul &&
+        existing.first.pesan == notifBaru.pesan) {
+      if (existing.length > 1) {
+        final keep = existing.first;
+        _list.removeWhere(isMatch);
+        _list.insert(0, keep);
+        simpanKeLocalStorage();
+      }
+      return false;
+    }
+
+    // Hapus semua notif stok lama untuk barang ini agar tidak menumpuk, ganti dengan notif terbaru
+    _list.removeWhere(isMatch);
+    _list.insert(0, notifBaru);
+    simpanKeLocalStorage();
+    return true;
+  }
+
+  /// Sinkronisasi notifikasi kedaluwarsa per barang agar tidak menumpuk.
+  bool sinkronNotifikasiKedaluwarsaBarang({
+    required String barangId,
+    required String namaBarang,
+    required NotifikasiModel? notifBaru,
+  }) {
+    final namaLower = namaBarang.trim().toLowerCase();
+    bool isMatch(NotifikasiModel n) {
+      if (n.kategori != KategoriNotif.stok) return false;
+      if (n.id == 'exp_item_$barangId' || n.id.startsWith('exp_${barangId}_')) {
+        return true;
+      }
+      return n.judul.trim().toLowerCase() == 'peringatan kedaluwarsa: $namaLower';
+    }
+
+    if (notifBaru == null) {
+      final before = _list.length;
+      _list.removeWhere(isMatch);
+      if (_list.length != before) {
+        simpanKeLocalStorage();
+      }
+      return false;
+    }
+
+    final existing = _list.where(isMatch).toList();
+    if (existing.isNotEmpty && existing.first.pesan == notifBaru.pesan) {
+      if (existing.length > 1) {
+        final keep = existing.first;
+        _list.removeWhere(isMatch);
+        _list.insert(0, keep);
+        simpanKeLocalStorage();
+      }
+      return false;
+    }
+
+    _list.removeWhere(isMatch);
+    _list.insert(0, notifBaru);
+    simpanKeLocalStorage();
+    return true;
   }
 
   void hapusNotifikasi(String id) {
     _list.removeWhere((n) => n.id == id);
     simpanKeLocalStorage();
+    _deleteCloud(id);
+  }
+
+  Map<String, dynamic> _toCloudRow(NotifikasiModel n, String scope) {
+    return {
+      ...n.toMap(),
+      'owner_phone': scope,
+      'updated_at': DateTime.now().toIso8601String(),
+    };
+  }
+
+  Future<void> _upsertCloud(NotifikasiModel n) async {
+    final scope = StorageScope.activeScope;
+    if (scope.isEmpty || scope == 'default') return;
+    try {
+      await Supabase.instance.client
+          .from('simwar_notifikasi')
+          .upsert(_toCloudRow(n, scope));
+    } catch (_) {}
+  }
+
+  Future<void> _deleteCloud(String id) async {
+    final scope = StorageScope.activeScope;
+    if (scope.isEmpty || scope == 'default') return;
+    try {
+      await Supabase.instance.client
+          .from('simwar_notifikasi')
+          .delete()
+          .eq('id', id)
+          .eq('owner_phone', scope);
+    } catch (_) {}
+  }
+
+  Future<bool> sinkronkanDariCloud() async {
+    final scope = StorageScope.activeScope;
+    if (scope.isEmpty || scope == 'default') return false;
+    try {
+      final rows = await Supabase.instance.client
+          .from('simwar_notifikasi')
+          .select()
+          .eq('owner_phone', scope)
+          .order('waktu', ascending: false);
+
+      if (rows.isNotEmpty) {
+        final List<NotifikasiModel> cloudList = [];
+        final Set<String> seen = {};
+        for (final row in rows) {
+          final m = NotifikasiModel.fromMap(Map<String, dynamic>.from(row));
+          if (m.id.isNotEmpty && seen.contains(m.id)) continue;
+          if (m.id.isNotEmpty) seen.add(m.id);
+          cloudList.add(m);
+        }
+        _list
+          ..clear()
+          ..addAll(cloudList);
+        await simpanKeLocalStorage();
+        return true;
+      }
+
+      final nonWelcome = _list.where((n) => n.id != 'welcome').toList();
+      if (nonWelcome.isNotEmpty) {
+        final payload = nonWelcome.map((n) => _toCloudRow(n, scope)).toList();
+        await Supabase.instance.client.from('simwar_notifikasi').upsert(payload);
+      }
+      return true;
+    } catch (e) {
+      debugPrint('Cloud simwar_notifikasi belum aktif/offline: $e');
+      return false;
+    }
   }
 }

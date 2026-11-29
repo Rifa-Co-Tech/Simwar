@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../models/laporan_model.dart';
 import '../models/pengguna_model.dart';
+import '../services/cloud_sync_service.dart';
 import 'detail_laporan_screen.dart';
 
 /// SIMWAR — Kotak Masuk Pemilik (POV Pemilik)
@@ -34,6 +35,30 @@ class _KotakMasukScreenState extends State<KotakMasukScreen> {
 
   String _filterAktif = 'Semua'; // 'Semua' | 'Baru' | 'Selesai'
 
+  @override
+  void initState() {
+    super.initState();
+    CloudSyncService.instance.dataVersion.addListener(_onCloudSync);
+    LaporanStore.instance.sinkronkanDariCloud().then((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    CloudSyncService.instance.dataVersion.removeListener(_onCloudSync);
+    super.dispose();
+  }
+
+  void _onCloudSync() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _refresh() async {
+    await LaporanStore.instance.sinkronkanDariCloud();
+    if (mounted) setState(() {});
+  }
+
   List<LaporanModel> get _daftarLaporan {
     final semua = LaporanStore.instance.semua;
     if (_filterAktif == 'Baru') {
@@ -54,16 +79,21 @@ class _KotakMasukScreenState extends State<KotakMasukScreen> {
     return Scaffold(
       backgroundColor: _bgLayar,
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(
-            24,
-            16,
-            24,
-            widget.embeddedInNavbar
-                ? (115 + MediaQuery.paddingOf(context).bottom)
-                : (40 + MediaQuery.paddingOf(context).bottom),
-          ),
-          physics: const BouncingScrollPhysics(),
+        child: RefreshIndicator(
+          onRefresh: _refresh,
+          color: _hijauAksi,
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(
+              24,
+              16,
+              24,
+              widget.embeddedInNavbar
+                  ? (115 + MediaQuery.paddingOf(context).bottom)
+                  : (40 + MediaQuery.paddingOf(context).bottom),
+            ),
+            physics: const AlwaysScrollableScrollPhysics(
+              parent: BouncingScrollPhysics(),
+            ),
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
@@ -172,6 +202,7 @@ class _KotakMasukScreenState extends State<KotakMasukScreen> {
             ),
           ),
         ),
+        ),
       ),
     );
   }
@@ -220,6 +251,7 @@ class _KotakMasukScreenState extends State<KotakMasukScreen> {
               namaBarang: lap.namaBarang ?? '',
               sisaStok: lap.sisaStok ?? 0,
               statusAwal: lap.status,
+              isPemilik: true,
             ),
           ),
         ).then((_) => setState(() {}));

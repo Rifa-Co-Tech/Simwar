@@ -4,9 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
 import '../models/barang_model.dart';
+import '../models/notifikasi_model.dart';
 import '../models/pengaturan_warung_model.dart';
 import '../models/pengguna_model.dart';
+import '../services/peringatan_service.dart';
 import '../utils/formatters.dart';
+import '../widgets/produk_image_widget.dart';
 import '../widgets/scanner_modal.dart';
 
 /// SIMWAR — Tambah & Ubah Barang (Pemilik & Penjaga)
@@ -41,9 +44,20 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
   late final TextEditingController _batasMinCtrl;
   late final TextEditingController _stokAwalCtrl;
 
+  static const List<String> _daftarKategori = [
+    'Makanan',
+    'Minuman',
+    'Sembako',
+    'Rokok',
+    'Alat mandi',
+    'Skincare',
+    'Lainnya',
+  ];
+
   String _kategori = 'Makanan';
   bool _isTitipan = false;
   bool _isSaving = false;
+  bool _fotoDihapus = false;
   DateTime? _tglKedaluwarsa;
 
   bool get _isEdit => widget.barangEdit != null;
@@ -59,11 +73,18 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
     _hargaJualCtrl = TextEditingController(text: b != null ? b.hargaJual.toString() : '');
     _batasMinCtrl = TextEditingController(text: (b?.batasMin ?? batasDefault).toString());
     _stokAwalCtrl = TextEditingController(text: b != null ? b.stok.toString() : '');
-    _kategori = b?.kategori ?? 'Makanan';
+    final katAwal = b?.kategori.trim() ?? 'Makanan';
+    if (_daftarKategori.contains(katAwal)) {
+      _kategori = katAwal;
+    } else if (katAwal.toLowerCase().contains('kosmetik')) {
+      _kategori = 'Skincare';
+    } else {
+      _kategori = 'Lainnya';
+    }
     _isTitipan = b?.isTitipan ?? false;
     _tglKedaluwarsa = b?.tglKedaluwarsa;
     if (b?.fotoPath != null && b!.fotoPath!.isNotEmpty) {
-      _fotoBarang = XFile(b.fotoPath!);
+      _existingFotoPath = b.fotoPath!;
     }
   }
 
@@ -78,8 +99,63 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
     super.dispose();
   }
 
+  String? _existingFotoPath;
   XFile? _fotoBarang;
   final ImagePicker _picker = ImagePicker();
+
+  bool get _adaFoto =>
+      _fotoBarang != null ||
+      (_existingFotoPath != null && _existingFotoPath!.isNotEmpty);
+
+  Widget _buildFotoPreview() {
+    if (_fotoBarang != null) {
+      return kIsWeb
+          ? Image.network(
+              _fotoBarang!.path,
+              width: double.infinity,
+              height: 120,
+              fit: BoxFit.cover,
+            )
+          : Image.file(
+              File(_fotoBarang!.path),
+              width: double.infinity,
+              height: 120,
+              fit: BoxFit.cover,
+            );
+    }
+    final path = _existingFotoPath ?? '';
+    if (ProdukImageHelper.isDataUri(path)) {
+      final bytes = ProdukImageHelper.decodeDataUri(path);
+      if (bytes != null) {
+        return Image.memory(
+          bytes,
+          width: double.infinity,
+          height: 120,
+          fit: BoxFit.cover,
+        );
+      }
+    }
+    if (kIsWeb || path.startsWith('http://') || path.startsWith('https://')) {
+      return Image.network(
+        path,
+        width: double.infinity,
+        height: 120,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => const Center(
+          child: Icon(Icons.broken_image_outlined, color: _abuTeks),
+        ),
+      );
+    }
+    return Image.file(
+      File(path),
+      width: double.infinity,
+      height: 120,
+      fit: BoxFit.cover,
+      errorBuilder: (_, __, ___) => const Center(
+        child: Icon(Icons.broken_image_outlined, color: _abuTeks),
+      ),
+    );
+  }
 
   void _bukaKameraScanBarcode() {
     showModalBottomSheet(
@@ -123,8 +199,13 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
               title: Text('Buka Kamera HP', style: GoogleFonts.inter(fontWeight: FontWeight.w600)),
               onTap: () async {
                 Navigator.pop(ctx);
-                final img = await _picker.pickImage(source: ImageSource.camera, maxWidth: 800, maxHeight: 800, imageQuality: 85);
-                if (img != null) setState(() => _fotoBarang = img);
+                final img = await _picker.pickImage(source: ImageSource.camera, maxWidth: 640, maxHeight: 640, imageQuality: 70);
+                if (img != null) {
+                  setState(() {
+                    _fotoBarang = img;
+                    _fotoDihapus = false;
+                  });
+                }
               },
             ),
             ListTile(
@@ -132,8 +213,13 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
               title: Text('Pilih dari Galeri HP', style: GoogleFonts.inter(fontWeight: FontWeight.w600)),
               onTap: () async {
                 Navigator.pop(ctx);
-                final img = await _picker.pickImage(source: ImageSource.gallery, maxWidth: 800, maxHeight: 800, imageQuality: 85);
-                if (img != null) setState(() => _fotoBarang = img);
+                final img = await _picker.pickImage(source: ImageSource.gallery, maxWidth: 640, maxHeight: 640, imageQuality: 70);
+                if (img != null) {
+                  setState(() {
+                    _fotoBarang = img;
+                    _fotoDihapus = false;
+                  });
+                }
               },
             ),
           ],
@@ -167,6 +253,15 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
 
     setState(() => _isSaving = true);
     try {
+      String? savedFotoPath =
+          _fotoDihapus ? null : _existingFotoPath;
+      if (_fotoBarang != null) {
+        savedFotoPath = await ProdukImageHelper.simpanFotoPermanen(
+          _fotoBarang!,
+          prefix: 'produk',
+        );
+      }
+
       if (_isEdit) {
         final updated = widget.barangEdit!;
         updated.nama = nama;
@@ -178,9 +273,7 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
         updated.stok = stok;
         updated.isTitipan = _isTitipan;
         updated.tglKedaluwarsa = _tglKedaluwarsa;
-        if (_fotoBarang != null) {
-          updated.fotoPath = _fotoBarang!.path;
-        }
+        updated.fotoPath = savedFotoPath;
         await BarangStore.instance.ubahBarangAsync(updated);
       } else {
         final newBarang = BarangModel(
@@ -194,10 +287,12 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
           batasMin: batas,
           isTitipan: _isTitipan,
           tglKedaluwarsa: _tglKedaluwarsa,
-          fotoPath: _fotoBarang?.path,
+          fotoPath: savedFotoPath,
         );
         await BarangStore.instance.tambahBarangAsync(newBarang);
       }
+
+      PeringatanService.instance.periksaSemuaPeringatan();
 
       if (!mounted) return;
       Navigator.pop(context);
@@ -251,6 +346,17 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
     setState(() => _isSaving = true);
     try {
       await BarangStore.instance.hapusBarangAsync(target.id);
+      NotifikasiStore.instance.sinkronNotifikasiStokBarang(
+        barangId: target.id,
+        namaBarang: target.nama,
+        notifBaru: null,
+      );
+      NotifikasiStore.instance.sinkronNotifikasiKedaluwarsaBarang(
+        barangId: target.id,
+        namaBarang: target.nama,
+        notifBaru: null,
+      );
+      PeringatanService.instance.periksaSemuaPeringatan();
       if (!mounted) return;
       Navigator.pop(context);
       ScaffoldMessenger.of(context).showSnackBar(
@@ -318,34 +424,26 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
                         color: Colors.white,
                         borderRadius: BorderRadius.circular(16),
                         border: Border.all(
-                          color: _fotoBarang != null ? _hijauAksi : _borderInput,
-                          width: _fotoBarang != null ? 2 : 1,
+                          color: _adaFoto ? _hijauAksi : _borderInput,
+                          width: _adaFoto ? 2 : 1,
                         ),
                       ),
-                      child: _fotoBarang != null
+                      child: _adaFoto
                           ? Stack(
                               children: [
                                 ClipRRect(
                                   borderRadius: BorderRadius.circular(15),
-                                  child: kIsWeb
-                                      ? Image.network(
-                                          _fotoBarang!.path,
-                                          width: double.infinity,
-                                          height: 120,
-                                          fit: BoxFit.cover,
-                                        )
-                                      : Image.file(
-                                          File(_fotoBarang!.path),
-                                          width: double.infinity,
-                                          height: 120,
-                                          fit: BoxFit.cover,
-                                        ),
+                                  child: _buildFotoPreview(),
                                 ),
                                 Positioned(
                                   top: 8,
                                   right: 8,
                                   child: GestureDetector(
-                                    onTap: () => setState(() => _fotoBarang = null),
+                                    onTap: () => setState(() {
+                                      _fotoBarang = null;
+                                      _existingFotoPath = null;
+                                      _fotoDihapus = true;
+                                    }),
                                     child: Container(
                                       padding: const EdgeInsets.all(4),
                                       decoration: const BoxDecoration(
@@ -362,7 +460,7 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
                                   child: Container(
                                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                                     decoration: BoxDecoration(
-                                      color: _hijauTua.withOpacity(0.85),
+                                      color: _hijauTua.withValues(alpha: 0.85),
                                       borderRadius: BorderRadius.circular(8),
                                     ),
                                     child: Row(
@@ -430,6 +528,45 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
                         hintText: 'Contoh: Indomie Goreng Spesial',
                       ),
                     ),
+                  ),
+                  const SizedBox(height: 18),
+
+                  // ── 1b. Kategori Barang ──────────────────────────────────
+                  Text(
+                    'Kategori barang',
+                    style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w500, color: _abuTeks),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: _daftarKategori.map((kat) {
+                      final bool isSelected = _kategori == kat;
+                      return GestureDetector(
+                        onTap: () => setState(() => _kategori = kat),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: isSelected ? _hijauAksi : Colors.white,
+                            borderRadius: BorderRadius.circular(17),
+                            border: Border.all(
+                              color: isSelected ? _hijauAksi : _borderInput,
+                              width: isSelected ? 1.5 : 1.0,
+                            ),
+                          ),
+                          child: Text(
+                            kat,
+                            style: GoogleFonts.inter(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: isSelected ? Colors.white : _hijauTua,
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
                   ),
                   const SizedBox(height: 18),
 

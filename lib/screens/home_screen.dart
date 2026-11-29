@@ -27,6 +27,7 @@ import 'rencana_belanja_screen.dart';
 import 'riwayat_transaksi_screen.dart';
 import 'stok_screen.dart';
 import 'tambah_akun_penjaga_screen.dart';
+import '../services/cloud_sync_service.dart';
 import '../services/peringatan_service.dart';
 import '../services/session_data_service.dart';
 import '../widgets/heads_up_notification_banner.dart';
@@ -59,14 +60,20 @@ class _HomeScreenState extends State<HomeScreen> {
   static const Color _teksMuted = Color(0xFFB9CFC4);      // Teks di atas hijau tua
 
   int _currentNavIndex = 0;
+  String _stokInitialTab = 'menipis';
   late PenggunaModel _penggunaAktif;
   final ScrollController _scrollController = ScrollController();
   Timer? _clockTimer;
+
+  void _onCloudDataChanged() {
+    if (mounted) setState(() {});
+  }
 
   @override
   void initState() {
     super.initState();
     _penggunaAktif = widget.pengguna;
+    CloudSyncService.instance.dataVersion.addListener(_onCloudDataChanged);
 
     _clockTimer = Timer.periodic(const Duration(seconds: 15), (_) {
       if (mounted) setState(() {});
@@ -75,25 +82,22 @@ class _HomeScreenState extends State<HomeScreen> {
     // 0. Inisialisasi Android Heads-Up System Notification & minta izin Android 13+
     PeringatanService.instance.init();
 
-    // 1. Muat seluruh data lokal sesuai akun aktif seketika agar offline/cepat
-    SessionDataService.loadAllForUser(_penggunaAktif).then((_) {
-      if (mounted) setState(() {});
-      PeringatanService.instance.periksaSemuaPeringatan();
-    });
+    // 1. Muat data lokal terlebih dahulu secara berurutan, lalu mulai Full Online Cloud Sync + Realtime
+    _muatDanSinkronkanDataAwal();
+  }
 
-    // 2. Sinkronkan hanya barang milik akun aktif dari Supabase Cloud
-    BarangStore.instance.sinkronkanDariSupabase().then((_) {
-      if (mounted) setState(() {});
-      PeringatanService.instance.periksaSemuaPeringatan();
-    });
+  Future<void> _muatDanSinkronkanDataAwal() async {
+    await SessionDataService.loadAllForUser(_penggunaAktif);
+    if (mounted) setState(() {});
+    PeringatanService.instance.periksaSemuaPeringatan();
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      PeringatanService.instance.periksaSemuaPeringatan();
-    });
+    await CloudSyncService.instance.startForUser(_penggunaAktif);
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    CloudSyncService.instance.dataVersion.removeListener(_onCloudDataChanged);
     _clockTimer?.cancel();
     _scrollController.dispose();
     super.dispose();
@@ -153,6 +157,7 @@ class _HomeScreenState extends State<HomeScreen> {
         );
       case 2:
         return StokScreen(
+          initialTab: _stokInitialTab,
           pengguna: _penggunaAktif,
           embeddedInNavbar: true,
           onBackToHome: () => setState(() => _currentNavIndex = 0),
@@ -183,47 +188,56 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _buildBerandaScrollContent() {
-    return SingleChildScrollView(
-      controller: _scrollController,
-      padding: EdgeInsets.fromLTRB(
-        24,
-        12,
-        24,
-        115 + MediaQuery.paddingOf(context).bottom,
-      ),
-      physics: const BouncingScrollPhysics(),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // ── 1. Top Bar: Salam, Nama Warung, Alamat, Avatar & Notif ──
-              _buildTopHeader(),
-              const SizedBox(height: 18),
+    return RefreshIndicator(
+      color: _hijauAksi,
+      onRefresh: () async {
+        await CloudSyncService.instance.syncAll(showAlertsOnDiff: false);
+        if (mounted) setState(() {});
+      },
+      child: SingleChildScrollView(
+        controller: _scrollController,
+        physics: const AlwaysScrollableScrollPhysics(
+          parent: BouncingScrollPhysics(),
+        ),
+        padding: EdgeInsets.fromLTRB(
+          24,
+          12,
+          24,
+          115 + MediaQuery.paddingOf(context).bottom,
+        ),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // ── 1. Top Bar: Salam, Nama Warung, Alamat, Avatar & Notif ──
+                _buildTopHeader(),
+                const SizedBox(height: 18),
 
-              // ── 2. Kartu Penjualan / Transaksi (Hero Card) ──────
-              _buildHeroCard(),
-              const SizedBox(height: 12),
+                // ── 2. Kartu Penjualan / Transaksi (Hero Card) ──────
+                _buildHeroCard(),
+                const SizedBox(height: 12),
 
-              // ── 3. Tombol CTA Utama (Mulai Jual / Kasir) ────────
-              _buildCtaButton(),
-              const SizedBox(height: 12),
+                // ── 3. Tombol CTA Utama (Mulai Jual / Kasir) ────────
+                _buildCtaButton(),
+                const SizedBox(height: 12),
 
-              // ── 3b. Khusus Penjaga: Banner Lapor ke Pemilik ─────
-              if (!_isPemilik) ...[
-                _buildBannerLaporPenjaga(),
-                const SizedBox(height: 14),
+                // ── 3b. Khusus Penjaga: Banner Lapor ke Pemilik ─────
+                if (!_isPemilik) ...[
+                  _buildBannerLaporPenjaga(),
+                  const SizedBox(height: 14),
+                ],
+
+                // ── 4. Bagian "Perlu perhatian" ──────────────────────
+                _buildPerluPerhatianSection(),
+                const SizedBox(height: 18),
+
+                // ── 5. Bagian "Menu" ─────────────────────────────────
+                _buildMenuSection(),
+                const SizedBox(height: 20),
               ],
-
-              // ── 4. Bagian "Perlu perhatian" ──────────────────────
-              _buildPerluPerhatianSection(),
-              const SizedBox(height: 18),
-
-              // ── 5. Bagian "Menu" ─────────────────────────────────
-              _buildMenuSection(),
-              const SizedBox(height: 20),
-            ],
+            ),
           ),
         ),
       ),
@@ -526,9 +540,11 @@ class _HomeScreenState extends State<HomeScreen> {
         Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (_) => LaporKePemilikScreen(pengguna: widget.pengguna),
+            builder: (_) => LaporKePemilikScreen(pengguna: _penggunaAktif),
           ),
-        );
+        ).then((_) {
+          if (mounted) setState(() {});
+        });
       },
       child: Container(
         padding: const EdgeInsets.all(14),
@@ -662,7 +678,10 @@ class _HomeScreenState extends State<HomeScreen> {
                     badgeCount: '${BarangStore.instance.stokMenipis.length}',
                     badgeColor: _kuningPeringatan,
                     onTap: () {
-                      setState(() => _currentNavIndex = 2);
+                      setState(() {
+                        _stokInitialTab = 'menipis';
+                        _currentNavIndex = 2;
+                      });
                     },
                   ),
 
@@ -674,7 +693,10 @@ class _HomeScreenState extends State<HomeScreen> {
                     badgeCount: '${BarangStore.instance.hampirKedaluwarsa.length}',
                     badgeColor: _merahAksen,
                     onTap: () {
-                      setState(() => _currentNavIndex = 2);
+                      setState(() {
+                        _stokInitialTab = 'kedaluwarsa';
+                        _currentNavIndex = 2;
+                      });
                     },
                   ),
 
@@ -808,64 +830,64 @@ class _HomeScreenState extends State<HomeScreen> {
             {
               'label': 'Barang masuk',
               'icon': 'assets/icons/ikon-inn-22x22-23794F.svg',
-              'action': () => _navigasiKe(BarangMasukScreen(pengguna: widget.pengguna)),
+              'action': () => _navigasiKe(BarangMasukScreen(pengguna: _penggunaAktif)),
             },
             {
               'label': 'Kelola barang',
               'icon': 'assets/icons/ikon-box-22x22-23794F.svg',
-              'action': () => _navigasiKe(KelolaBarangScreen(pengguna: widget.pengguna)),
+              'action': () => _navigasiKe(KelolaBarangScreen(pengguna: _penggunaAktif)),
             },
             {
               'label': 'Rencana belanja',
               'icon': 'assets/icons/ikon-clip-22x22-23794F.svg',
-              'action': () => _navigasiKe(RencanaBelanjaScreen(pengguna: widget.pengguna)),
+              'action': () => _navigasiKe(RencanaBelanjaScreen(pengguna: _penggunaAktif)),
             },
             {
               'label': 'Kasbon',
               'icon': 'assets/icons/ikon-wallet-22x22-23794F.svg',
-              'action': () => _navigasiKe(KasbonScreen(pengguna: widget.pengguna)),
+              'action': () => _navigasiKe(KasbonScreen(pengguna: _penggunaAktif)),
             },
             {
               'label': 'Riwayat transaksi',
               'icon': 'assets/icons/ikon-receipt-22x22-23794F.svg',
-              'action': () => _navigasiKe(RiwayatTransaksiScreen(pengguna: widget.pengguna)),
+              'action': () => _navigasiKe(RiwayatTransaksiScreen(pengguna: _penggunaAktif)),
             },
             {
               'label': 'Laba per barang',
               'icon': 'assets/icons/ikon-trend-22x22-23794F.svg',
-              'action': () => _navigasiKe(LabaPerBarangScreen(pengguna: widget.pengguna)),
+              'action': () => _navigasiKe(LabaPerBarangScreen(pengguna: _penggunaAktif)),
             },
             {
               'label': 'Tim warung',
               'icon': 'assets/icons/ikon-users-22x22-23794F.svg',
-              'action': () => _navigasiKe(TambahAkunPenjagaScreen(pengguna: widget.pengguna)),
+              'action': () => _navigasiKe(TambahAkunPenjagaScreen(pengguna: _penggunaAktif)),
             },
             {
               'label': 'Kelola titipan',
               'icon': 'assets/icons/ikon-flag-22x22-23794F.svg',
-              'action': () => _navigasiKe(KelolaTitipanScreen(pengguna: widget.pengguna)),
+              'action': () => _navigasiKe(KelolaTitipanScreen(pengguna: _penggunaAktif)),
             },
           ]
         : [
             {
               'label': 'Barang masuk',
               'icon': 'assets/icons/ikon-inn-22x22-23794F.svg',
-              'action': () => _navigasiKe(BarangMasukScreen(pengguna: widget.pengguna)),
+              'action': () => _navigasiKe(BarangMasukScreen(pengguna: _penggunaAktif)),
             },
             {
               'label': 'Kelola titipan',
               'icon': 'assets/icons/ikon-flag-22x22-23794F.svg',
-              'action': () => _navigasiKe(KelolaTitipanScreen(pengguna: widget.pengguna)),
+              'action': () => _navigasiKe(KelolaTitipanScreen(pengguna: _penggunaAktif)),
             },
             {
               'label': 'Kasbon',
               'icon': 'assets/icons/ikon-wallet-22x22-23794F.svg',
-              'action': () => _navigasiKe(KasbonScreen(pengguna: widget.pengguna)),
+              'action': () => _navigasiKe(KasbonScreen(pengguna: _penggunaAktif)),
             },
             {
               'label': 'Riwayat transaksi',
               'icon': 'assets/icons/ikon-receipt-22x22-23794F.svg',
-              'action': () => _navigasiKe(RiwayatTransaksiScreen(pengguna: widget.pengguna)),
+              'action': () => _navigasiKe(RiwayatTransaksiScreen(pengguna: _penggunaAktif)),
             },
           ];
 
@@ -890,9 +912,9 @@ class _HomeScreenState extends State<HomeScreen> {
             border: Border.all(color: _borderGaris, width: 1),
             boxShadow: [
               BoxShadow(
-                color: _hijauTua.withValues(alpha: 0.10),
-                blurRadius: 14,
-                offset: const Offset(0, 4),
+                color: _hijauTua.withValues(alpha: 0.05),
+                blurRadius: 10,
+                offset: const Offset(0, 3),
               ),
             ],
           ),
@@ -903,7 +925,7 @@ class _HomeScreenState extends State<HomeScreen> {
             children: items.map((item) {
               return SizedBox(
                 width: 70,
-                child: _BouncyMenuTile(
+                child: _MinimalMenuTile(
                   onTap: item['action'] as VoidCallback,
                   child: Column(
                     children: [
@@ -913,13 +935,6 @@ class _HomeScreenState extends State<HomeScreen> {
                         decoration: BoxDecoration(
                           color: _hijauMuda,
                           borderRadius: BorderRadius.circular(14),
-                          boxShadow: [
-                            BoxShadow(
-                              color: _hijauAksi.withValues(alpha: 0.12),
-                              blurRadius: 6,
-                              offset: const Offset(0, 2),
-                            ),
-                          ],
                         ),
                         child: Center(
                           child: SvgPicture.asset(
@@ -1034,18 +1049,18 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-/// Widget tombol interaktif dengan animasi pantulan pegas halus (tactile spring) saat ditekan
-class _BouncyMenuTile extends StatefulWidget {
+/// Widget ubin menu minimalis dengan respon sentuh halus
+class _MinimalMenuTile extends StatefulWidget {
   final Widget child;
   final VoidCallback onTap;
 
-  const _BouncyMenuTile({required this.child, required this.onTap});
+  const _MinimalMenuTile({required this.child, required this.onTap});
 
   @override
-  State<_BouncyMenuTile> createState() => _BouncyMenuTileState();
+  State<_MinimalMenuTile> createState() => _MinimalMenuTileState();
 }
 
-class _BouncyMenuTileState extends State<_BouncyMenuTile> {
+class _MinimalMenuTileState extends State<_MinimalMenuTile> {
   bool _isPressed = false;
 
   @override
@@ -1058,10 +1073,9 @@ class _BouncyMenuTileState extends State<_BouncyMenuTile> {
       },
       onTapCancel: () => setState(() => _isPressed = false),
       behavior: HitTestBehavior.opaque,
-      child: AnimatedScale(
-        scale: _isPressed ? 0.90 : 1.0,
-        duration: const Duration(milliseconds: 120),
-        curve: Curves.easeOutCubic,
+      child: AnimatedOpacity(
+        opacity: _isPressed ? 0.65 : 1.0,
+        duration: const Duration(milliseconds: 90),
         child: widget.child,
       ),
     );

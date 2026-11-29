@@ -35,6 +35,7 @@ class _BayarKasbonScreenState extends State<BayarKasbonScreen> {
   String _metode = 'Tunai'; // 'Tunai' | 'QRIS'
   late int _nominalBayar;
   late final TextEditingController _nominalCtrl;
+  bool _isSubmitting = false;
 
   @override
   void initState() {
@@ -62,6 +63,7 @@ class _BayarKasbonScreenState extends State<BayarKasbonScreen> {
   }
 
   void _konfirmasiPembayaran() {
+    if (_isSubmitting) return;
     if (_nominalBayar <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -72,19 +74,22 @@ class _BayarKasbonScreenState extends State<BayarKasbonScreen> {
       return;
     }
 
+    setState(() => _isSubmitting = true);
+
     // 1. Potong kasbon di KasbonStore
     KasbonStore.instance.bayarKasbon(widget.pelanggan.id, _nominalBayar, _metode);
 
-    // 2. Catat ke Riwayat Transaksi Warung
+    // 2. Catat ke Riwayat Transaksi Warung dengan status 'Pelunasan'
+    // agar tidak dihitung ganda sebagai omset penjualan baru.
     final now = DateTime.now();
     final trx = TransaksiModel(
       id: now.millisecondsSinceEpoch.toString(),
-      kode: 'TRX-${(TransaksiStore.instance.semua.length + 1).toString().padLeft(4, "0")}',
+      kode: 'LNS-${(TransaksiStore.instance.semua.length + 1).toString().padLeft(4, "0")}',
       waktu: '${now.hour.toString().padLeft(2, "0")}.${now.minute.toString().padLeft(2, "0")}',
       tanggal: SimwarFormatter.tanggalPendek(now),
       kasir: widget.pengguna?.nama.isNotEmpty == true ? widget.pengguna!.nama : 'Pemilik',
-      metode: 'Kasbon',
-      status: 'Selesai',
+      metode: _metode,
+      status: 'Pelunasan',
       namaPelanggan: widget.pelanggan.nama,
       total: _nominalBayar,
     );
@@ -93,6 +98,7 @@ class _BayarKasbonScreenState extends State<BayarKasbonScreen> {
     // 3. Dialog konfirmasi sukses
     showDialog(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) => AlertDialog(
         backgroundColor: Colors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
@@ -542,7 +548,7 @@ class _BayarKasbonScreenState extends State<BayarKasbonScreen> {
                   SizedBox(
                     height: 56,
                     child: ElevatedButton(
-                      onPressed: _konfirmasiPembayaran,
+                      onPressed: _isSubmitting ? null : _konfirmasiPembayaran,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: _hijauAksi,
                         foregroundColor: Colors.white,

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../models/analisis_laba_model.dart';
 import '../models/barang_masuk_model.dart';
+import '../models/pengaturan_warung_model.dart';
 import '../models/pengguna_model.dart';
 import '../services/excel_export_service.dart';
 import '../utils/formatters.dart';
@@ -755,7 +756,9 @@ class _LaporanPenjualanScreenState extends State<LaporanPenjualanScreen> {
               subtitle: const Text('Lengkap dengan grafik dan ringkasan laba rugi', style: TextStyle(fontSize: 11)),
               onTap: () {
                 Navigator.pop(ctx);
-                _showSuccessDownload('Laporan_SIMWAR_Warung_Azzam.pdf');
+                final safeName = PengaturanStore.instance.pengaturan.namaWarung
+                    .replaceAll(RegExp(r'[^a-zA-Z0-9]+'), '_');
+                _showSuccessDownload('Laporan_SIMWAR_$safeName.pdf');
               },
             ),
             const Divider(),

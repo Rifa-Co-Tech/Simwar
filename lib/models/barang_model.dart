@@ -92,7 +92,9 @@ class BarangModel {
               ? DateTime.tryParse(map['tglKedaluwarsa'].toString())
               : null),
       namaPemasok: map['nama_pemasok']?.toString() ?? map['namaPemasok']?.toString(),
-      fotoPath: map['foto_path']?.toString() ?? map['fotoPath']?.toString(),
+      fotoPath: map['foto_data']?.toString() ??
+          map['foto_path']?.toString() ??
+          map['fotoPath']?.toString(),
     );
   }
 
@@ -114,6 +116,27 @@ class BarangModel {
         'tanggal_kedaluwarsa': tglKedaluwarsa!.toIso8601String().split('T')[0],
       if (namaPemasok != null) 'nama_pemasok': namaPemasok,
       if (fotoPath != null) 'foto_path': fotoPath,
+    };
+  }
+
+  Map<String, dynamic> toCloudRow(String ownerPhone) {
+    return {
+      'id': id,
+      'owner_phone': ownerPhone,
+      'nama': nama,
+      'barcode': barcode,
+      'kategori': kategori,
+      'harga_beli': hargaBeli,
+      'harga_jual': hargaJual,
+      'stok': stok,
+      'batas_min': batasMin,
+      'satuan': satuan,
+      'tgl_kedaluwarsa':
+          tglKedaluwarsa?.toIso8601String().split('T')[0],
+      'is_titipan': isTitipan,
+      'nama_pemasok': namaPemasok,
+      'foto_data': fotoPath,
+      'updated_at': DateTime.now().toIso8601String(),
     };
   }
 
@@ -147,11 +170,85 @@ class BarangStore {
   final List<BarangModel> _list = [];
   final Set<String> _ownedSupabaseIds = {};
   bool _isLocalLoaded = false;
+  Future<void>? _loadFuture;
+  Future<bool>? _syncFuture;
+
+  Future<void> _upsertCloudBarang(BarangModel barang) async {
+    final scope = StorageScope.activeScope;
+    if (scope.isEmpty || scope == 'default') return;
+    try {
+      await Supabase.instance.client
+          .from('simwar_barang')
+          .upsert(barang.toCloudRow(scope));
+    } catch (e) {
+      debugPrint('Sync simwar_barang upsert dilewati: $e');
+    }
+  }
+
+  Future<void> _deleteCloudBarang(String id) async {
+    final scope = StorageScope.activeScope;
+    if (scope.isEmpty || scope == 'default') return;
+    try {
+      await Supabase.instance.client
+          .from('simwar_barang')
+          .delete()
+          .eq('id', id)
+          .eq('owner_phone', scope);
+    } catch (e) {
+      debugPrint('Sync simwar_barang delete dilewati: $e');
+    }
+  }
 
   void resetInMemory() {
     _list.clear();
     _ownedSupabaseIds.clear();
     _isLocalLoaded = false;
+    _loadFuture = null;
+    _syncFuture = null;
+  }
+
+  List<BarangModel> _deduplicateItems(List<BarangModel> items) {
+    final List<BarangModel> result = [];
+    final Set<String> seenIds = {};
+    final Map<String, BarangModel> seenClones = {};
+
+    for (final b in items) {
+      final cleanId = b.id.trim();
+      if (cleanId.isNotEmpty && seenIds.contains(cleanId)) {
+        // Gabungkan fotoPath jika salinan lama punya foto
+        final existing = result.firstWhere((x) => x.id.trim() == cleanId);
+        if ((existing.fotoPath == null || existing.fotoPath!.isEmpty) &&
+            b.fotoPath != null &&
+            b.fotoPath!.isNotEmpty) {
+          existing.fotoPath = b.fotoPath;
+        }
+        continue;
+      }
+
+      final cloneKey =
+          '${b.nama.trim().toLowerCase()}|${b.barcode.trim().toLowerCase()}|${b.isTitipan}';
+      if (seenClones.containsKey(cloneKey)) {
+        final existing = seenClones[cloneKey]!;
+        if ((existing.fotoPath == null || existing.fotoPath!.isEmpty) &&
+            b.fotoPath != null &&
+            b.fotoPath!.isNotEmpty) {
+          existing.fotoPath = b.fotoPath;
+        }
+        // Utamakan ID numerik Supabase jika salah satu salinan sudah tersinkron
+        if (int.tryParse(existing.id) == null && int.tryParse(cleanId) != null) {
+          existing.id = cleanId;
+          seenIds.add(cleanId);
+        }
+        continue;
+      }
+
+      if (cleanId.isNotEmpty) {
+        seenIds.add(cleanId);
+      }
+      seenClones[cloneKey] = b;
+      result.add(b);
+    }
+    return result;
   }
 
   List<BarangModel> get semua => _list;
@@ -185,6 +282,12 @@ class BarangStore {
   // ── 1. Local Storage Persistence (SharedPreferences) ──────────────────────
   Future<void> simpanKeLocalStorage() async {
     try {
+      final deduped = _deduplicateItems(List<BarangModel>.from(_list));
+      if (deduped.length != _list.length) {
+        _list
+          ..clear()
+          ..addAll(deduped);
+      }
       final prefs = await SharedPreferences.getInstance();
       final maps = _list.map((b) => b.toMap()).toList();
       final jsonStr = jsonEncode(maps);
@@ -195,36 +298,53 @@ class BarangStore {
     }
   }
 
-  Future<void> muatDariLocalStorage() async {
-    _list.clear();
-    _ownedSupabaseIds.clear();
+  Future<void> muatDariLocalStorage() {
+    if (_loadFuture != null) return _loadFuture!;
+    final fut = _performMuatDariLocalStorage();
+    _loadFuture = fut;
+    return fut.whenComplete(() {
+      if (_loadFuture == fut) _loadFuture = null;
+    });
+  }
+
+  Future<void> _performMuatDariLocalStorage() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      final Set<String> loadedOwned = {};
       final ownedList = prefs.getStringList(_keyOwnedIds);
       if (ownedList != null) {
-        _ownedSupabaseIds.addAll(ownedList);
+        loadedOwned.addAll(ownedList);
       }
+      final List<BarangModel> rawLoaded = [];
       final jsonStr = prefs.getString(_keyLocalBarang);
       if (jsonStr != null && jsonStr.isNotEmpty) {
         final decoded = jsonDecode(jsonStr);
         if (decoded is List) {
           for (var item in decoded) {
-            if (item is Map<String, dynamic>) {
-              final model = BarangModel.fromMap(item);
-              _list.add(model);
+            if (item is Map) {
+              final model =
+                  BarangModel.fromMap(Map<String, dynamic>.from(item));
+              rawLoaded.add(model);
               if (int.tryParse(model.id) != null) {
-                _ownedSupabaseIds.add(model.id);
-              }
-            } else if (item is Map) {
-              final model = BarangModel.fromMap(Map<String, dynamic>.from(item));
-              _list.add(model);
-              if (int.tryParse(model.id) != null) {
-                _ownedSupabaseIds.add(model.id);
+                loadedOwned.add(model.id);
               }
             }
           }
-          _isLocalLoaded = true;
         }
+      }
+
+      final deduped = _deduplicateItems(rawLoaded);
+      _ownedSupabaseIds
+        ..clear()
+        ..addAll(loadedOwned);
+      _list
+        ..clear()
+        ..addAll(deduped);
+      _isLocalLoaded = true;
+
+      // Jika ditemukan data duplikat lama di storage, langsung bersihkan permanen
+      if (deduped.length != rawLoaded.length) {
+        await simpanKeLocalStorage();
       }
     } catch (e) {
       debugPrint('Gagal muat barang dari SharedPreferences: $e');
@@ -233,7 +353,21 @@ class BarangStore {
 
   // ── 2. Operasi Data (Tambah, Ubah, Hapus, Kurang Stok) ─────────────────────
   void tambahBarang(BarangModel barang) {
-    _list.insert(0, barang);
+    final existingIdx = _list.indexWhere((b) =>
+        (barang.id.isNotEmpty && b.id == barang.id) ||
+        (b.nama.trim().toLowerCase() == barang.nama.trim().toLowerCase() &&
+            b.barcode.trim().toLowerCase() ==
+                barang.barcode.trim().toLowerCase() &&
+            b.isTitipan == barang.isTitipan));
+    if (existingIdx != -1) {
+      final oldId = _list[existingIdx].id;
+      if (int.tryParse(oldId) != null && int.tryParse(barang.id) == null) {
+        barang.id = oldId;
+      }
+      _list[existingIdx] = barang;
+    } else {
+      _list.insert(0, barang);
+    }
     simpanKeLocalStorage();
   }
 
@@ -281,6 +415,8 @@ class BarangStore {
     } catch (e) {
       debugPrint('Gagal simpan barang ke Supabase (Data tetap aman di lokal): $e');
     }
+
+    await _upsertCloudBarang(barang);
   }
 
   void ubahBarang(BarangModel barang) {
@@ -333,6 +469,8 @@ class BarangStore {
     } catch (e) {
       debugPrint('Gagal ubah barang di Supabase: $e');
     }
+
+    await _upsertCloudBarang(barang);
   }
 
   void hapusBarang(String id) {
@@ -356,6 +494,8 @@ class BarangStore {
     } catch (e) {
       debugPrint('Gagal hapus barang di Supabase: $e');
     }
+
+    await _deleteCloudBarang(id);
   }
 
   void tambahStok(String id, String nama, int jumlah) {
@@ -388,6 +528,10 @@ class BarangStore {
       }
     } catch (e) {
       debugPrint('Gagal kembalikan stok di Supabase: $e');
+    }
+    final targetAfter = cariById(id) ?? cari(nama);
+    if (targetAfter != null) {
+      await _upsertCloudBarang(targetAfter);
     }
   }
 
@@ -433,22 +577,75 @@ class BarangStore {
     } catch (e) {
       debugPrint('Gagal kurangi stok di Supabase: $e');
     }
+    final targetAfter = cariById(id) ?? cari(nama);
+    if (targetAfter != null) {
+      await _upsertCloudBarang(targetAfter);
+    }
   }
 
-  // ── 3. Sinkronisasi Dua Arah dari Supabase Cloud ──────────────────────────
-  Future<void> sinkronkanDariSupabase() async {
+  // ── 3. Sinkronisasi Dua Arah dari Supabase Cloud (Multi-HP Full Online) ──
+  Future<bool> sinkronkanDariSupabase() {
+    if (_syncFuture != null) return _syncFuture!;
+    final fut = _performSinkronkanDariSupabase();
+    _syncFuture = fut;
+    return fut.whenComplete(() {
+      if (_syncFuture == fut) _syncFuture = null;
+    });
+  }
+
+  Future<bool> _performSinkronkanDariSupabase() async {
     // 1. Muat lokal dulu jika belum pernah dimuat
     if (!_isLocalLoaded) {
       await muatDariLocalStorage();
     }
 
-    // 2. Ambil data terbaru dari Supabase
+    final scope = StorageScope.activeScope;
+    final client = Supabase.instance.client;
+
+    // 2. Prioritas Utama: Tabel multi-tenant Full Online `simwar_barang` per owner_phone
+    if (scope.isNotEmpty && scope != 'default') {
+      try {
+        final rows = await client
+            .from('simwar_barang')
+            .select()
+            .eq('owner_phone', scope)
+            .order('updated_at', ascending: false);
+
+        if (rows.isNotEmpty) {
+          final List<BarangModel> cloudItems = [];
+          for (final row in rows) {
+            final model = BarangModel.fromMap(Map<String, dynamic>.from(row));
+            if (model.nama.isNotEmpty) {
+              cloudItems.add(model);
+              if (int.tryParse(model.id) != null) {
+                _ownedSupabaseIds.add(model.id);
+              }
+            }
+          }
+          final deduped = _deduplicateItems(cloudItems);
+          _list
+            ..clear()
+            ..addAll(deduped);
+          await simpanKeLocalStorage();
+          return true;
+        }
+
+        // Cloud kosong tapi lokal ada barang -> unggah otomatis agar langsung Full Online
+        if (_list.isNotEmpty) {
+          final payload = _list.map((b) => b.toCloudRow(scope)).toList();
+          await client.from('simwar_barang').upsert(payload);
+        }
+        return true;
+      } catch (e) {
+        debugPrint('Tabel simwar_barang belum aktif, pakai fallback lokal/legacy: $e');
+      }
+    }
+
+    // 3. Fallback Legacy (sebelum SQL Full Online dijalankan): hanya perbarui item milik lokal
     try {
-      final client = Supabase.instance.client;
       final resBarang = await client.from('barang').select();
       final resBatch = await client.from('kelompok_kedaluwarsa').select();
 
-      // Peta stok & kedaluwarsa dari kelompok_kedaluwarsa per id_barang
       final Map<int, int> stokMap = {};
       final Map<int, DateTime?> expiryMap = {};
 
@@ -477,8 +674,6 @@ class BarangStore {
           final nama = (row['nama_barang'] ?? row['nama'] ?? '').toString();
           if (nama.isEmpty) continue;
 
-          // Isolasi Multi-Akun: jangan menarik barang milik akun/HP lain dari tabel Supabase global.
-          // Hanya sinkronkan barang yang memang dimiliki atau sudah terdaftar pada akun warung aktif.
           final isOwnedLocally = strId.isNotEmpty &&
               (_ownedSupabaseIds.contains(strId) ||
                   _list.any((b) => b.id == strId));
@@ -496,7 +691,6 @@ class BarangStore {
           final idx = _list.indexWhere((b) => b.id == strId);
 
           if (idx != -1) {
-            // Perbarui data yang ada
             _list[idx].id = strId;
             _list[idx].nama = nama;
             if (barcode.isNotEmpty) _list[idx].barcode = barcode;
@@ -516,11 +710,11 @@ class BarangStore {
           }
         }
 
-        // Simpan hasil sinkronisasi ke penyimpanan lokal
         await simpanKeLocalStorage();
       }
     } catch (e) {
       debugPrint('Gagal sinkron data barang dari Supabase (tetap pakai data lokal): $e');
     }
+    return false;
   }
 }

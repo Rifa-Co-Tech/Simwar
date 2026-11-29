@@ -26,7 +26,6 @@ class _LabaPerBarangScreenState extends State<LabaPerBarangScreen> {
   static const Color _borderGaris = Color(0xFFE4DCC3);
   static const Color _borderInput = Color(0xFFCFC7AA);
   static const Color _kuningAksen = Color(0xFFF8B62B);
-  static const Color _merahAksen = Color(0xFFC8401E);
 
   String _sortTab = 'Laba'; // 'Laba' | 'Laris' | 'Margin'
   String _kategoriDipilih = 'Semua';

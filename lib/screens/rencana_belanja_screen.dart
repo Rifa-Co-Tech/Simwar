@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../models/barang_model.dart';
+import '../models/pengaturan_warung_model.dart';
 import '../models/pengguna_model.dart';
 import '../models/rencana_belanja_model.dart';
 import '../utils/formatters.dart';
@@ -758,8 +759,9 @@ class _RencanaBelanjaScreenState extends State<RencanaBelanjaScreen> {
 
   void _showShareDialog() {
     final items = RencanaBelanjaStore.instance.perluDibeli;
+    final namaWarung = PengaturanStore.instance.pengaturan.namaWarung;
     final buffer = StringBuffer();
-    buffer.writeln('📋 *CATATAN BELANJA WARUNG AZZAM*');
+    buffer.writeln('*CATATAN BELANJA ${namaWarung.toUpperCase()}*');
     buffer.writeln('Tanggal: ${SimwarFormatter.tanggal(DateTime.now())}');
     buffer.writeln('--------------------------------');
     for (var i = 0; i < items.length; i++) {

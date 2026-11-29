@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../services/storage_scope.dart';
 import '../utils/formatters.dart';
 import 'barang_model.dart';
@@ -13,8 +14,8 @@ class TransaksiModel {
   final String kode; // 'TRX-0001'
   final DateTime createdAt;
   final String kasir;
-  final String metode; // 'Tunai' | 'QRIS' | 'Kasbon'
-  String status; // 'Selesai' | 'Menunggu' | 'Dibatalkan'
+  final String metode; // 'Tunai' | 'QRIS' | 'Kasbon' | 'Pelunasan Kasbon'
+  String status; // 'Selesai' | 'Pelunasan' | 'Menunggu' | 'Dibatalkan'
   final int total;
   final String? namaPelanggan; // Khusus kasbon misal 'Pak Rahmat'
   final List<ItemKeranjang> items;
@@ -113,6 +114,7 @@ class TransaksiModel {
   }
 
   int hitungLaba() {
+    if (status == 'Pelunasan' || status == 'Dibatalkan') return 0;
     int laba = 0;
     for (var item in items) {
       final barang = BarangStore.instance.semua.firstWhere(
@@ -136,6 +138,9 @@ class TransaksiModel {
   }
 
   String get subteks {
+    if (status == 'Pelunasan') {
+      return 'Bayar kasbon ($metode) · ${namaPelanggan ?? "Pelanggan"}';
+    }
     if (metode == 'Kasbon') {
       return 'Kasbon · ${namaPelanggan ?? "Pelanggan"}';
     }
@@ -150,7 +155,7 @@ class TransaksiModel {
   }
 }
 
-/// Store transaksi warung dengan persistensi SharedPreferences
+/// Store transaksi warung dengan dual-persistence (SharedPreferences + Supabase Cloud)
 class TransaksiStore {
   static final TransaksiStore instance = TransaksiStore._internal();
   factory TransaksiStore() => instance;
@@ -176,39 +181,118 @@ class TransaksiStore {
   }
 
   Future<void> muatDariLocalStorage() async {
-    _list.clear();
     try {
       final prefs = await SharedPreferences.getInstance();
       final jsonStr = prefs.getString(_keyLocal);
+      final List<TransaksiModel> loaded = [];
+      final Set<String> seen = {};
       if (jsonStr != null && jsonStr.isNotEmpty) {
         final decoded = jsonDecode(jsonStr);
         if (decoded is List) {
           for (var item in decoded) {
             if (item is Map) {
-              _list.add(TransaksiModel.fromMap(Map<String, dynamic>.from(item)));
+              final model =
+                  TransaksiModel.fromMap(Map<String, dynamic>.from(item));
+              if (model.id.isNotEmpty && seen.contains(model.id)) continue;
+              if (model.id.isNotEmpty) seen.add(model.id);
+              loaded.add(model);
             }
           }
         }
       }
+      _list
+        ..clear()
+        ..addAll(loaded);
     } catch (e) {
       debugPrint('Gagal muat transaksi dari SharedPreferences: $e');
     }
   }
 
+  Map<String, dynamic> _toCloudRow(TransaksiModel trx, String scope) {
+    return {
+      'id': trx.id,
+      'owner_phone': scope,
+      'kode': trx.kode,
+      'kasir': trx.kasir,
+      'metode': trx.metode,
+      'status': trx.status,
+      'total': trx.total,
+      'nama_pelanggan': trx.namaPelanggan,
+      'waktu_custom': trx.waktuCustom,
+      'tanggal_custom': trx.tanggalCustom,
+      'items': trx.items.map((i) => i.toMap()).toList(),
+      'created_at': trx.createdAt.toIso8601String(),
+      'updated_at': DateTime.now().toIso8601String(),
+    };
+  }
+
+  Future<void> _upsertCloud(TransaksiModel trx) async {
+    final scope = StorageScope.activeScope;
+    if (scope.isEmpty || scope == 'default') return;
+    try {
+      await Supabase.instance.client
+          .from('simwar_transaksi')
+          .upsert(_toCloudRow(trx, scope));
+    } catch (e) {
+      debugPrint('Sync transaksi ke cloud dilewati: $e');
+    }
+  }
+
+  Future<bool> sinkronkanDariCloud() async {
+    final scope = StorageScope.activeScope;
+    if (scope.isEmpty || scope == 'default') return false;
+    try {
+      final rows = await Supabase.instance.client
+          .from('simwar_transaksi')
+          .select()
+          .eq('owner_phone', scope)
+          .order('created_at', ascending: false);
+
+      if (rows.isNotEmpty) {
+        final List<TransaksiModel> cloudList = [];
+        final Set<String> seen = {};
+        for (final row in rows) {
+          final m = TransaksiModel.fromMap(Map<String, dynamic>.from(row));
+          if (m.id.isNotEmpty && seen.contains(m.id)) continue;
+          if (m.id.isNotEmpty) seen.add(m.id);
+          cloudList.add(m);
+        }
+        _list
+          ..clear()
+          ..addAll(cloudList);
+        await simpanKeLocalStorage();
+        return true;
+      }
+
+      if (_list.isNotEmpty) {
+        final payload = _list.map((t) => _toCloudRow(t, scope)).toList();
+        await Supabase.instance.client.from('simwar_transaksi').upsert(payload);
+      }
+      return true;
+    } catch (e) {
+      debugPrint('Cloud simwar_transaksi belum aktif/offline: $e');
+      return false;
+    }
+  }
+
   void tambahTransaksi(TransaksiModel trx) {
+    _list.removeWhere((t) => t.id == trx.id);
     _list.insert(0, trx);
     simpanKeLocalStorage();
+    _upsertCloud(trx);
   }
 
   void batalkanTransaksi(String id) {
     final idx = _list.indexWhere((t) => t.id == id);
-    if (idx != -1 && _list[idx].status != 'Dibatalkan') {
+    if (idx != -1 &&
+        _list[idx].status != 'Dibatalkan' &&
+        _list[idx].status != 'Pelunasan') {
       _list[idx].status = 'Dibatalkan';
-      // Kembalikan stok barang jika transaksi sebelumnya mengurangi stok
       for (var item in _list[idx].items) {
         BarangStore.instance.tambahStokAsync(item.id, item.nama, item.jumlah);
       }
       simpanKeLocalStorage();
+      _upsertCloud(_list[idx]);
     }
   }
 

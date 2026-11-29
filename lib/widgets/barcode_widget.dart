@@ -71,7 +71,7 @@ class _BarcodePainter extends CustomPainter {
 
     // Pola deterministik berbasis hash karakter barcode untuk variasi ketebalan garis yang realistis
     final seed = code.codeUnits;
-    final int totalBars = 59; // Standar garis EAN/Code128
+    const int totalBars = 59; // Standar garis EAN/Code128
     final double barUnit = size.width / (totalBars + 8);
 
     double currentX = barUnit * 4;

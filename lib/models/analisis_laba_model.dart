@@ -33,11 +33,11 @@ class ItemLabaAnalisis {
   int get totalLaba => labaPerUnit * terjual;
 
   String get badgeStatus {
-    if (totalLaba >= 100000 && terjual >= 50) return '⭐ Bintang Warung';
-    if (marginPersen >= 30) return '🔥 Margin Tinggi';
-    if (terjual >= 80) return '⚡ Paling Laris';
+    if (totalLaba >= 100000 && terjual >= 50) return 'Unggulan';
+    if (marginPersen >= 30) return 'Margin Tinggi';
+    if (terjual >= 80) return 'Terlaris';
     if (terjual > 0) return 'Terjual';
-    return 'Belum Ada Penjualan';
+    return 'Belum Terjual';
   }
 }
 

@@ -29,7 +29,7 @@ class OtpService {
         },
         body: {
           'target': cleanPhone,
-          'message': '*[SIMWAR Warung Azzam]*\nKode verifikasi akun Anda adalah: *$otp*\n\nBerlaku selama 5 menit. Jangan bagikan kode ini kepada siapa pun.',
+          'message': '*[SIMWAR]*\nKode verifikasi akun Anda adalah: *$otp*\n\nBerlaku selama 5 menit. Jangan bagikan kode ini kepada siapa pun.',
           'countryCode': '62',
         },
       );

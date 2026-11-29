@@ -6,8 +6,10 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
 import '../models/barang_model.dart';
 import '../models/laporan_model.dart';
+import '../models/notifikasi_model.dart';
 import '../models/pengguna_model.dart';
 import '../utils/formatters.dart';
+import '../widgets/produk_image_widget.dart';
 import 'laporan_saya_screen.dart';
 import 'laporan_terkirim_screen.dart';
 
@@ -48,6 +50,7 @@ class _LaporKePemilikScreenState extends State<LaporKePemilikScreen> {
   int _jumlahFoto = 0;
   String? _barangTertaut;
   int? _sisaStokTertaut;
+  bool _isSubmitting = false;
 
   @override
   void dispose() {
@@ -55,7 +58,8 @@ class _LaporKePemilikScreenState extends State<LaporKePemilikScreen> {
     super.dispose();
   }
 
-  void _kirimLaporan() {
+  Future<void> _kirimLaporan() async {
+    if (_isSubmitting) return;
     final pesan = _pesanCtrl.text.trim();
     if (pesan.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -67,35 +71,62 @@ class _LaporKePemilikScreenState extends State<LaporKePemilikScreen> {
       return;
     }
 
-    final waktuSekarang = SimwarFormatter.tanggal(DateTime.now());
-    final namaPengirim = widget.pengguna?.nama.isNotEmpty == true
-        ? widget.pengguna!.nama
-        : 'Penjaga';
+    setState(() => _isSubmitting = true);
+    try {
+      final List<String> savedLampiran = [];
+      for (final f in _fotoFiles) {
+        final path = await ProdukImageHelper.simpanFotoPermanen(
+          f,
+          prefix: 'laporan',
+        );
+        savedLampiran.add(path);
+      }
 
-    final laporanBaru = LaporanModel(
-      id: DateTime.now().millisecondsSinceEpoch.toString(),
-      judul: _kategoriDipilih,
-      pengirim: namaPengirim,
-      peranPengirim: 'Penjaga',
-      waktu: waktuSekarang,
-      pesan: pesan,
-      namaBarang: _barangTertaut,
-      sisaStok: _sisaStokTertaut,
-      status: 'Baru',
-      lampiran: _fotoFiles.map((f) => f.path).toList(),
-    );
+      final waktuSekarang = SimwarFormatter.tanggal(DateTime.now());
+      final namaPengirim = widget.pengguna?.nama.isNotEmpty == true
+          ? widget.pengguna!.nama
+          : 'Penjaga';
+      final idBaru = DateTime.now().millisecondsSinceEpoch.toString();
 
-    LaporanStore.instance.tambahLaporan(laporanBaru);
+      final laporanBaru = LaporanModel(
+        id: idBaru,
+        judul: _kategoriDipilih,
+        pengirim: namaPengirim,
+        peranPengirim: 'Penjaga',
+        waktu: waktuSekarang,
+        pesan: pesan,
+        namaBarang: _barangTertaut,
+        sisaStok: _sisaStokTertaut,
+        status: 'Baru',
+        lampiran: savedLampiran,
+      );
 
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(
-        builder: (_) => LaporanTerkirimScreen(
-          laporan: laporanBaru,
-          pengguna: widget.pengguna,
+      LaporanStore.instance.tambahLaporan(laporanBaru);
+      NotifikasiStore.instance.tambahNotifikasi(
+        NotifikasiModel(
+          id: 'lap_baru_$idBaru',
+          judul: 'Laporan Penjaga ($namaPengirim): $_kategoriDipilih',
+          pesan: pesan,
+          waktu: DateTime.now(),
+          kategori: KategoriNotif.laporan,
+          routeTarget: 'laporan',
+          isRead: false,
         ),
-      ),
-    );
+      );
+
+      if (!mounted) return;
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (_) => LaporanTerkirimScreen(
+            laporan: laporanBaru,
+            pengguna: widget.pengguna,
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
   }
 
   void _tambahFotoDialog() {
@@ -136,9 +167,9 @@ class _LaporKePemilikScreenState extends State<LaporKePemilikScreen> {
                 try {
                   final photo = await _picker.pickImage(
                     source: ImageSource.camera,
-                    maxWidth: 1080,
-                    maxHeight: 1080,
-                    imageQuality: 85,
+                    maxWidth: 640,
+                    maxHeight: 640,
+                    imageQuality: 70,
                   );
                   if (photo != null) {
                     setState(() {
@@ -162,9 +193,9 @@ class _LaporKePemilikScreenState extends State<LaporKePemilikScreen> {
                 try {
                   final photo = await _picker.pickImage(
                     source: ImageSource.gallery,
-                    maxWidth: 1080,
-                    maxHeight: 1080,
-                    imageQuality: 85,
+                    maxWidth: 640,
+                    maxHeight: 640,
+                    imageQuality: 70,
                   );
                   if (photo != null) {
                     setState(() {
@@ -227,6 +258,11 @@ class _LaporKePemilikScreenState extends State<LaporKePemilikScreen> {
                     itemBuilder: (_, index) {
                       final b = katalog[index];
                       return ListTile(
+                        leading: ProdukThumbnail(
+                          fotoPath: b.fotoPath,
+                          size: 40,
+                          borderRadius: 10,
+                        ),
                         title: Text(b.nama, style: GoogleFonts.inter(fontWeight: FontWeight.w600)),
                         subtitle: Text(
                           'Sisa stok: ${b.stok} ${b.satuan}',
@@ -578,7 +614,7 @@ class _LaporKePemilikScreenState extends State<LaporKePemilikScreen> {
                   SizedBox(
                     height: 56,
                     child: ElevatedButton(
-                      onPressed: _kirimLaporan,
+                      onPressed: _isSubmitting ? null : _kirimLaporan,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: _hijauAksi,
                         foregroundColor: Colors.white,

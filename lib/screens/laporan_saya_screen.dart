@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../models/laporan_model.dart';
 import '../models/pengguna_model.dart';
+import '../services/cloud_sync_service.dart';
 import 'detail_laporan_screen.dart';
 import 'lapor_ke_pemilik_screen.dart';
 
@@ -35,6 +36,30 @@ class _LaporanSayaScreenState extends State<LaporanSayaScreen> {
 
   String _filterAktif = 'Semua'; // 'Semua' | 'Menunggu' | 'Selesai'
 
+  @override
+  void initState() {
+    super.initState();
+    CloudSyncService.instance.dataVersion.addListener(_onCloudSync);
+    LaporanStore.instance.sinkronkanDariCloud().then((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    CloudSyncService.instance.dataVersion.removeListener(_onCloudSync);
+    super.dispose();
+  }
+
+  void _onCloudSync() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _refresh() async {
+    await LaporanStore.instance.sinkronkanDariCloud();
+    if (mounted) setState(() {});
+  }
+
   List<LaporanModel> get _daftarLaporan {
     final semua = LaporanStore.instance.semua;
     if (_filterAktif == 'Menunggu') {
@@ -53,16 +78,21 @@ class _LaporanSayaScreenState extends State<LaporanSayaScreen> {
     return Scaffold(
       backgroundColor: _bgLayar,
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(
-            24,
-            16,
-            24,
-            widget.embeddedInNavbar
-                ? (115 + MediaQuery.paddingOf(context).bottom)
-                : (40 + MediaQuery.paddingOf(context).bottom),
-          ),
-          physics: const BouncingScrollPhysics(),
+        child: RefreshIndicator(
+          onRefresh: _refresh,
+          color: _hijauAksi,
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(
+              24,
+              16,
+              24,
+              widget.embeddedInNavbar
+                  ? (115 + MediaQuery.paddingOf(context).bottom)
+                  : (40 + MediaQuery.paddingOf(context).bottom),
+            ),
+            physics: const AlwaysScrollableScrollPhysics(
+              parent: BouncingScrollPhysics(),
+            ),
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
@@ -224,6 +254,7 @@ class _LaporanSayaScreenState extends State<LaporanSayaScreen> {
             ),
           ),
         ),
+        ),
       ),
     );
   }
@@ -262,6 +293,7 @@ class _LaporanSayaScreenState extends State<LaporanSayaScreen> {
               namaBarang: lap.namaBarang ?? '',
               sisaStok: lap.sisaStok ?? 0,
               statusAwal: lap.status,
+              isPemilik: false,
             ),
           ),
         ).then((_) => setState(() {}));
@@ -295,6 +327,39 @@ class _LaporanSayaScreenState extends State<LaporanSayaScreen> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
+                  if (lap.balasan.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: _hijauMuda,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.reply_rounded,
+                            size: 14,
+                            color: _hijauAksi,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'Pemilik: ${lap.balasan.last}',
+                              style: GoogleFonts.inter(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: _hijauTua,
+                              ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),

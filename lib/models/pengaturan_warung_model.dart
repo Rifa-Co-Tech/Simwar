@@ -1,9 +1,10 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../services/storage_scope.dart';
 
-/// SIMWAR — Model & Store Pengaturan Warung & Profil Usaha
+/// SIMWAR — Model & Store Pengaturan Warung & Profil Usaha (Offline + Supabase Cloud)
 class PengaturanWarungModel {
   String namaWarung;
   String alamatWarung;
@@ -20,12 +21,12 @@ class PengaturanWarungModel {
   int batasStokDefault;
 
   PengaturanWarungModel({
-    this.namaWarung = 'Warung Azzam',
-    this.alamatWarung = 'Jl. Garuda Sakti Km 1, Tampan',
+    this.namaWarung = 'Warung Saya',
+    this.alamatWarung = 'Alamat warung belum diatur',
     this.noTeleponWarung = '',
     this.qrisAktif = true,
     this.nmidQris = 'ID1020039485712',
-    this.pesanHeaderStruk = 'WARUNG AZZAM\nBelanja Hemat, Lengkap & Berkah',
+    this.pesanHeaderStruk = 'WARUNG SAYA\nBelanja Hemat, Lengkap & Berkah',
     this.pesanFooterStruk =
         'Terima kasih atas kunjungan Anda!\nBarang yang sudah dibeli dapat ditukar 1x24 jam',
     this.otomatisCetakStruk = true,
@@ -107,28 +108,71 @@ class PengaturanStore {
     pengaturan.applyMap(fresh.toMap());
   }
 
-  Future<void> simpanKeLocalStorage() async {
+  Future<void> simpanKeLocalStorage({bool pushCloud = true}) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_keyLocal, jsonEncode(pengaturan.toMap()));
     } catch (e) {
       debugPrint('Gagal simpan pengaturan ke SharedPreferences: $e');
     }
+    if (pushCloud) {
+      _pushToCloud();
+    }
   }
 
   Future<void> muatDariLocalStorage() async {
-    resetInMemory();
     try {
       final prefs = await SharedPreferences.getInstance();
       final jsonStr = prefs.getString(_keyLocal);
+      final fresh = PengaturanWarungModel();
       if (jsonStr != null && jsonStr.isNotEmpty) {
         final decoded = jsonDecode(jsonStr);
         if (decoded is Map) {
-          pengaturan.applyMap(Map<String, dynamic>.from(decoded));
+          fresh.applyMap(Map<String, dynamic>.from(decoded));
         }
       }
+      pengaturan.applyMap(fresh.toMap());
     } catch (e) {
       debugPrint('Gagal muat pengaturan dari SharedPreferences: $e');
+    }
+  }
+
+  Future<void> _pushToCloud() async {
+    final scope = StorageScope.activeScope;
+    if (scope.isEmpty || scope == 'default') return;
+    try {
+      await Supabase.instance.client.from('simwar_pengaturan').upsert({
+        'owner_phone': scope,
+        'data': pengaturan.toMap(),
+        'updated_at': DateTime.now().toIso8601String(),
+      });
+    } catch (e) {
+      debugPrint('Sync pengaturan ke cloud dilewati: $e');
+    }
+  }
+
+  Future<bool> sinkronkanDariCloud() async {
+    final scope = StorageScope.activeScope;
+    if (scope.isEmpty || scope == 'default') return false;
+    try {
+      final row = await Supabase.instance.client
+          .from('simwar_pengaturan')
+          .select()
+          .eq('owner_phone', scope)
+          .maybeSingle();
+
+      if (row != null && row['data'] is Map) {
+        pengaturan.applyMap(Map<String, dynamic>.from(row['data'] as Map));
+        await simpanKeLocalStorage(pushCloud: false);
+        return true;
+      }
+
+      // Belum ada di cloud: unggah pengaturan lokal warung ini
+      await _pushToCloud();
+      return true;
+    } catch (e) {
+      debugPrint('Cloud simwar_pengaturan belum aktif/offline: $e');
+      return false;
     }
   }
 }

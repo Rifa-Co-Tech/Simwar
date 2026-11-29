@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../models/notifikasi_model.dart';
 import '../models/pengguna_model.dart';
+import '../services/cloud_sync_service.dart';
 import 'barang_masuk_screen.dart';
 import 'kotak_masuk_screen.dart';
 import 'laporan_saya_screen.dart';
@@ -26,11 +27,26 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
   static const Color _hijauMuda = Color(0xFFE3EFE8);
   static const Color _abuTeks = Color(0xFF6E7468);
   static const Color _borderGaris = Color(0xFFE4DCC3);
-  static const Color _borderInput = Color(0xFFCFC7AA);
   static const Color _kuningAksen = Color(0xFFF8B62B);
   static const Color _merahAksen = Color(0xFFC8401E);
 
   String _tabFilter = 'Semua'; // 'Semua' | 'Belum Dibaca' | 'Stok' | 'Transaksi' | 'Laporan'
+
+  @override
+  void initState() {
+    super.initState();
+    CloudSyncService.instance.dataVersion.addListener(_onCloudSync);
+  }
+
+  @override
+  void dispose() {
+    CloudSyncService.instance.dataVersion.removeListener(_onCloudSync);
+    super.dispose();
+  }
+
+  void _onCloudSync() {
+    if (mounted) setState(() {});
+  }
 
   bool get _isPemilik => widget.pengguna.peran.toLowerCase() == 'pemilik';
 

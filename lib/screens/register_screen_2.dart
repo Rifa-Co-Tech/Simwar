@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import '../models/barang_model.dart';
 import '../models/pengaturan_warung_model.dart';
 import '../services/auth_service.dart';
 import '../services/session_data_service.dart';
@@ -77,8 +76,6 @@ class _RegisterScreen2State extends State<RegisterScreen2> {
       cfg.batasStokDefault = batasFinal;
       cfg.hariPeringatanKedaluwarsa = parsedHari;
       await PengaturanStore.instance.simpanKeLocalStorage();
-
-      BarangStore.instance.sinkronkanDariSupabase().catchError((_) {});
 
       if (!mounted) return;
 

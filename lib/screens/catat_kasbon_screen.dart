@@ -27,6 +27,7 @@ class _CatatKasbonScreenState extends State<CatatKasbonScreen> {
 
   final TextEditingController _namaPelangganCtrl = TextEditingController();
   final List<ItemKeranjang> _items = [];
+  bool _isSubmitting = false;
 
   int get _totalKasbon => _items.fold(0, (sum, i) => sum + i.subtotal);
   int get _totalBarang => _items.fold(0, (sum, i) => sum + i.jumlah);
@@ -129,6 +130,7 @@ class _CatatKasbonScreenState extends State<CatatKasbonScreen> {
   }
 
   Future<void> _simpanKasbon() async {
+    if (_isSubmitting) return;
     final nama = _namaPelangganCtrl.text.trim();
     if (nama.isEmpty || _items.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -155,60 +157,66 @@ class _CatatKasbonScreenState extends State<CatatKasbonScreen> {
       }
     }
 
-    // 1. Kurangi stok barang di Kelola Barang & Supabase
-    for (final item in _items) {
-      await BarangStore.instance.kurangiStokAsync(item.id, item.nama, item.jumlah);
-    }
+    setState(() => _isSubmitting = true);
+    try {
+      // 1. Kurangi stok barang di Kelola Barang & Supabase
+      for (final item in _items) {
+        await BarangStore.instance.kurangiStokAsync(item.id, item.nama, item.jumlah);
+      }
 
-    // 2. Simpan ke KasbonStore
-    final catatan = 'Belanja ${_items.length} jenis · $_totalBarang barang';
-    KasbonStore.instance.tambahKasbon(nama, _totalKasbon, catatan);
+      // 2. Simpan ke KasbonStore
+      final catatan = 'Belanja ${_items.length} jenis · $_totalBarang barang';
+      KasbonStore.instance.tambahKasbon(nama, _totalKasbon, catatan);
 
-    // 3. Simpan ke Riwayat Transaksi Warung
-    final now = DateTime.now();
-    final trx = TransaksiModel(
-      id: now.millisecondsSinceEpoch.toString(),
-      kode: 'TRX-${(TransaksiStore.instance.semua.length + 1).toString().padLeft(4, "0")}',
-      waktu: '${now.hour.toString().padLeft(2, "0")}.${now.minute.toString().padLeft(2, "0")}',
-      tanggal: SimwarFormatter.tanggalPendek(now),
-      kasir: widget.pengguna?.nama.isNotEmpty == true ? widget.pengguna!.nama : 'Pemilik',
-      metode: 'Kasbon',
-      status: 'Selesai',
-      namaPelanggan: nama,
-      total: _totalKasbon,
-      items: List.from(_items),
-    );
-    TransaksiStore.instance.tambahTransaksi(trx);
+      // 3. Simpan ke Riwayat Transaksi Warung
+      final now = DateTime.now();
+      final trx = TransaksiModel(
+        id: now.millisecondsSinceEpoch.toString(),
+        kode: 'TRX-${(TransaksiStore.instance.semua.length + 1).toString().padLeft(4, "0")}',
+        waktu: '${now.hour.toString().padLeft(2, "0")}.${now.minute.toString().padLeft(2, "0")}',
+        tanggal: SimwarFormatter.tanggalPendek(now),
+        kasir: widget.pengguna?.nama.isNotEmpty == true ? widget.pengguna!.nama : 'Pemilik',
+        metode: 'Kasbon',
+        status: 'Selesai',
+        namaPelanggan: nama,
+        total: _totalKasbon,
+        items: List.from(_items),
+      );
+      TransaksiStore.instance.tambahTransaksi(trx);
 
-    if (!mounted) return;
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: Colors.white,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text(
-          'Kasbon Berhasil Dicatat!',
-          style: GoogleFonts.inter(fontWeight: FontWeight.bold, color: _hijauTua),
-        ),
-        content: Text(
-          'Kasbon atas nama $nama senilai ${SimwarFormatter.rupiah(_totalKasbon)} berhasil disimpan dan stok barang telah diperbarui.',
-          style: GoogleFonts.inter(color: _abuTeks),
-        ),
-        actions: [
-          ElevatedButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              Navigator.pop(context);
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: _hijauAksi,
-              foregroundColor: Colors.white,
-            ),
-            child: const Text('OK'),
+      if (!mounted) return;
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: Text(
+            'Kasbon Berhasil Dicatat!',
+            style: GoogleFonts.inter(fontWeight: FontWeight.bold, color: _hijauTua),
           ),
-        ],
-      ),
-    );
+          content: Text(
+            'Kasbon atas nama $nama senilai ${SimwarFormatter.rupiah(_totalKasbon)} berhasil disimpan dan stok barang telah diperbarui.',
+            style: GoogleFonts.inter(color: _abuTeks),
+          ),
+          actions: [
+            ElevatedButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                Navigator.pop(context);
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: _hijauAksi,
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isSubmitting = false);
+    }
   }
 
   @override
@@ -452,7 +460,7 @@ class _CatatKasbonScreenState extends State<CatatKasbonScreen> {
                   SizedBox(
                     height: 56,
                     child: ElevatedButton(
-                      onPressed: _simpanKasbon,
+                      onPressed: _isSubmitting ? null : _simpanKasbon,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: _hijauAksi,
                         foregroundColor: Colors.white,

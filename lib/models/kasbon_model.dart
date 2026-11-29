@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../services/storage_scope.dart';
 import '../utils/formatters.dart';
 
@@ -11,7 +12,7 @@ class RiwayatKasbonItem {
   final String judul;
   final String tanggal;
   final int nominal;
-  final bool isBayar; // true jika pembayaran (mengurangi utang), false jika belanja (menambah utang)
+  final bool isBayar;
 
   RiwayatKasbonItem({
     required this.id,
@@ -78,7 +79,8 @@ class PelangganKasbonModel {
     if (rawRiwayat is List) {
       for (var r in rawRiwayat) {
         if (r is Map) {
-          parsedRiwayat.add(RiwayatKasbonItem.fromMap(Map<String, dynamic>.from(r)));
+          parsedRiwayat
+              .add(RiwayatKasbonItem.fromMap(Map<String, dynamic>.from(r)));
         }
       }
     }
@@ -94,7 +96,7 @@ class PelangganKasbonModel {
   }
 }
 
-/// Store kasbon pelanggan warung dengan persistensi SharedPreferences
+/// Store kasbon pelanggan warung dengan dual-persistence (SharedPreferences + Supabase Cloud)
 class KasbonStore {
   static final KasbonStore instance = KasbonStore._internal();
   factory KasbonStore() => instance;
@@ -109,7 +111,8 @@ class KasbonStore {
 
   List<PelangganKasbonModel> get semua => _pelanggan;
 
-  int get totalSemuaUtang => _pelanggan.fold(0, (sum, p) => sum + p.totalUtang);
+  int get totalSemuaUtang =>
+      _pelanggan.fold(0, (sum, p) => sum + p.totalUtang);
 
   Future<void> simpanKeLocalStorage() async {
     try {
@@ -122,24 +125,93 @@ class KasbonStore {
   }
 
   Future<void> muatDariLocalStorage() async {
-    _pelanggan.clear();
     try {
       final prefs = await SharedPreferences.getInstance();
       final jsonStr = prefs.getString(_keyLocal);
+      final List<PelangganKasbonModel> loaded = [];
+      final Set<String> seen = {};
       if (jsonStr != null && jsonStr.isNotEmpty) {
         final decoded = jsonDecode(jsonStr);
         if (decoded is List) {
           for (var item in decoded) {
             if (item is Map) {
-              _pelanggan.add(
-                PelangganKasbonModel.fromMap(Map<String, dynamic>.from(item)),
-              );
+              final model =
+                  PelangganKasbonModel.fromMap(Map<String, dynamic>.from(item));
+              if (model.id.isNotEmpty && seen.contains(model.id)) continue;
+              if (model.id.isNotEmpty) seen.add(model.id);
+              loaded.add(model);
             }
           }
         }
       }
+      _pelanggan
+        ..clear()
+        ..addAll(loaded);
     } catch (e) {
       debugPrint('Gagal muat kasbon dari SharedPreferences: $e');
+    }
+  }
+
+  Map<String, dynamic> _toCloudRow(PelangganKasbonModel p, String scope) {
+    return {
+      'id': p.id,
+      'owner_phone': scope,
+      'nama': p.nama,
+      'nomor_hp': p.nomorHp,
+      'sejak': p.sejak,
+      'total_utang': p.totalUtang,
+      'riwayat': p.riwayat.map((r) => r.toMap()).toList(),
+      'updated_at': DateTime.now().toIso8601String(),
+    };
+  }
+
+  Future<void> _upsertCloud(PelangganKasbonModel p) async {
+    final scope = StorageScope.activeScope;
+    if (scope.isEmpty || scope == 'default') return;
+    try {
+      await Supabase.instance.client
+          .from('simwar_kasbon')
+          .upsert(_toCloudRow(p, scope));
+    } catch (e) {
+      debugPrint('Sync kasbon ke cloud dilewati: $e');
+    }
+  }
+
+  Future<bool> sinkronkanDariCloud() async {
+    final scope = StorageScope.activeScope;
+    if (scope.isEmpty || scope == 'default') return false;
+    try {
+      final rows = await Supabase.instance.client
+          .from('simwar_kasbon')
+          .select()
+          .eq('owner_phone', scope)
+          .order('updated_at', ascending: false);
+
+      if (rows.isNotEmpty) {
+        final List<PelangganKasbonModel> cloudList = [];
+        final Set<String> seen = {};
+        for (final row in rows) {
+          final m =
+              PelangganKasbonModel.fromMap(Map<String, dynamic>.from(row));
+          if (m.id.isNotEmpty && seen.contains(m.id)) continue;
+          if (m.id.isNotEmpty) seen.add(m.id);
+          cloudList.add(m);
+        }
+        _pelanggan
+          ..clear()
+          ..addAll(cloudList);
+        await simpanKeLocalStorage();
+        return true;
+      }
+
+      if (_pelanggan.isNotEmpty) {
+        final payload = _pelanggan.map((p) => _toCloudRow(p, scope)).toList();
+        await Supabase.instance.client.from('simwar_kasbon').upsert(payload);
+      }
+      return true;
+    } catch (e) {
+      debugPrint('Cloud simwar_kasbon belum aktif/offline: $e');
+      return false;
     }
   }
 
@@ -160,6 +232,7 @@ class KasbonStore {
         ),
       );
       simpanKeLocalStorage();
+      _upsertCloud(p);
     }
   }
 
@@ -169,6 +242,7 @@ class KasbonStore {
     final idx = _pelanggan.indexWhere(
       (p) => p.nama.trim().toLowerCase() == namaPelanggan.trim().toLowerCase(),
     );
+    late PelangganKasbonModel affected;
     if (idx != -1) {
       final p = _pelanggan[idx];
       p.totalUtang += nominal;
@@ -181,26 +255,27 @@ class KasbonStore {
           isBayar: false,
         ),
       );
+      affected = p;
     } else {
-      _pelanggan.add(
-        PelangganKasbonModel(
-          id: now.millisecondsSinceEpoch.toString(),
-          nama: namaPelanggan,
-          nomorHp: '-',
-          sejak: tglStr,
-          totalUtang: nominal,
-          riwayat: [
-            RiwayatKasbonItem(
-              id: now.millisecondsSinceEpoch.toString(),
-              judul: catatan.isNotEmpty ? catatan : 'Belanja kasbon baru',
-              tanggal: tglStr,
-              nominal: nominal,
-              isBayar: false,
-            ),
-          ],
-        ),
+      affected = PelangganKasbonModel(
+        id: now.millisecondsSinceEpoch.toString(),
+        nama: namaPelanggan,
+        nomorHp: '-',
+        sejak: tglStr,
+        totalUtang: nominal,
+        riwayat: [
+          RiwayatKasbonItem(
+            id: now.millisecondsSinceEpoch.toString(),
+            judul: catatan.isNotEmpty ? catatan : 'Belanja kasbon baru',
+            tanggal: tglStr,
+            nominal: nominal,
+            isBayar: false,
+          ),
+        ],
       );
+      _pelanggan.insert(0, affected);
     }
     simpanKeLocalStorage();
+    _upsertCloud(affected);
   }
 }

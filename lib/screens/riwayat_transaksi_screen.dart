@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../models/pengguna_model.dart';
 import '../models/transaksi_model.dart';
+import '../services/cloud_sync_service.dart';
 import '../utils/formatters.dart';
 
 /// SIMWAR — Riwayat Transaksi (Pemilik & Penjaga)
@@ -26,6 +27,22 @@ class _RiwayatTransaksiScreenState extends State<RiwayatTransaksiScreen> {
   static const Color _merahAksen = Color(0xFFC8401E);
 
   String _filterMetode = 'Semua'; // 'Semua' | 'Tunai' | 'QRIS' | 'Kasbon'
+
+  @override
+  void initState() {
+    super.initState();
+    CloudSyncService.instance.dataVersion.addListener(_onCloudSync);
+  }
+
+  @override
+  void dispose() {
+    CloudSyncService.instance.dataVersion.removeListener(_onCloudSync);
+    super.dispose();
+  }
+
+  void _onCloudSync() {
+    if (mounted) setState(() {});
+  }
 
   List<TransaksiModel> get _daftarTransaksi {
     final semua = TransaksiStore.instance.semua;
@@ -89,36 +106,49 @@ class _RiwayatTransaksiScreenState extends State<RiwayatTransaksiScreen> {
                 const SizedBox(height: 14),
 
                 // Daftar Barang
-                Text(
-                  'Rincian Belanja',
-                  style: GoogleFonts.inter(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    color: _hijauTua,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                ...trx.items.map((item) {
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          '${item.nama} x${item.jumlah}',
-                          style: GoogleFonts.inter(fontSize: 13, color: _hijauTua),
-                        ),
-                        Text(
-                          SimwarFormatter.rupiah(item.subtotal),
-                          style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: _hijauTua),
-                        ),
-                      ],
+                if (trx.items.isNotEmpty) ...[
+                  Text(
+                    'Rincian Belanja',
+                    style: GoogleFonts.inter(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: _hijauTua,
                     ),
-                  );
-                }),
-                const SizedBox(height: 12),
-                const Divider(height: 1, thickness: 1, color: Color(0xFFE8E3D1)),
-                const SizedBox(height: 12),
+                  ),
+                  const SizedBox(height: 8),
+                  ...trx.items.map((item) {
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            '${item.nama} x${item.jumlah}',
+                            style: GoogleFonts.inter(fontSize: 13, color: _hijauTua),
+                          ),
+                          Text(
+                            SimwarFormatter.rupiah(item.subtotal),
+                            style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: _hijauTua),
+                          ),
+                        ],
+                      ),
+                    );
+                  }),
+                  const SizedBox(height: 12),
+                  const Divider(height: 1, thickness: 1, color: Color(0xFFE8E3D1)),
+                  const SizedBox(height: 12),
+                ] else if (trx.namaPelanggan != null && trx.namaPelanggan!.isNotEmpty) ...[
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('Pelanggan', style: GoogleFonts.inter(fontSize: 13, color: _abuTeks)),
+                      Text(trx.namaPelanggan!, style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: _hijauTua)),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  const Divider(height: 1, thickness: 1, color: Color(0xFFE8E3D1)),
+                  const SizedBox(height: 12),
+                ],
 
                 // Total & Metode
                 Row(
@@ -152,8 +182,8 @@ class _RiwayatTransaksiScreenState extends State<RiwayatTransaksiScreen> {
                 ),
                 const SizedBox(height: 24),
 
-                // Tombol Batalkan Transaksi jika belum batal
-                if (trx.status != 'Dibatalkan') ...[
+                // Tombol Batalkan Transaksi jika belum batal dan bukan pelunasan kasbon
+                if (trx.status != 'Dibatalkan' && trx.status != 'Pelunasan') ...[
                   SizedBox(
                     height: 48,
                     child: OutlinedButton(
@@ -200,6 +230,9 @@ class _RiwayatTransaksiScreenState extends State<RiwayatTransaksiScreen> {
     } else if (status == 'Dibatalkan') {
       bg = _merahAksen;
       text = Colors.white;
+    } else if (status == 'Pelunasan') {
+      bg = const Color(0xFFDBEAFE);
+      text = const Color(0xFF1D4ED8);
     } else {
       bg = _hijauMuda;
       text = _hijauAksi;

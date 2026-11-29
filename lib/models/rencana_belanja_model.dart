@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../services/storage_scope.dart';
 import 'barang_masuk_model.dart';
 import 'barang_model.dart';
@@ -14,10 +15,10 @@ class ItemBelanja {
   String nama;
   int jumlah;
   String satuan;
-  int estimasiHarga; // Harga satuan (Rp per unit)
-  String tokoTujuan; // 'Grosir Berkah', 'Pasar Induk', 'Distributor Indomarco', 'Lainnya'
+  int estimasiHarga;
+  String tokoTujuan;
   bool isSudahDibeli;
-  String alasan; // 'Stok Kritis', 'Stok Menipis', 'Permintaan Pelanggan', 'Manual'
+  String alasan;
 
   ItemBelanja({
     required this.id,
@@ -102,28 +103,111 @@ class RencanaBelanjaStore {
   }
 
   Future<void> muatDariLocalStorage() async {
-    _list.clear();
     try {
       final prefs = await SharedPreferences.getInstance();
       final jsonStr = prefs.getString(_keyLocal);
+      final List<ItemBelanja> loaded = [];
+      final Set<String> seen = {};
       if (jsonStr != null && jsonStr.isNotEmpty) {
         final decoded = jsonDecode(jsonStr);
         if (decoded is List) {
           for (var item in decoded) {
             if (item is Map) {
-              _list.add(ItemBelanja.fromMap(Map<String, dynamic>.from(item)));
+              final model =
+                  ItemBelanja.fromMap(Map<String, dynamic>.from(item));
+              if (model.id.isNotEmpty && seen.contains(model.id)) continue;
+              if (model.id.isNotEmpty) seen.add(model.id);
+              loaded.add(model);
             }
           }
         }
       }
+      _list
+        ..clear()
+        ..addAll(loaded);
     } catch (e) {
       debugPrint('Gagal muat rencana belanja dari SharedPreferences: $e');
     }
   }
 
+  Map<String, dynamic> _toCloudRow(ItemBelanja i, String scope) {
+    return {
+      ...i.toMap(),
+      'owner_phone': scope,
+      'updated_at': DateTime.now().toIso8601String(),
+    };
+  }
+
+  Future<void> _upsertCloud(ItemBelanja item) async {
+    final scope = StorageScope.activeScope;
+    if (scope.isEmpty || scope == 'default') return;
+    try {
+      await Supabase.instance.client
+          .from('simwar_rencana_belanja')
+          .upsert(_toCloudRow(item, scope));
+    } catch (e) {
+      debugPrint('Sync rencana belanja ke cloud dilewati: $e');
+    }
+  }
+
+  Future<void> _deleteCloud(String id) async {
+    final scope = StorageScope.activeScope;
+    if (scope.isEmpty || scope == 'default') return;
+    try {
+      await Supabase.instance.client
+          .from('simwar_rencana_belanja')
+          .delete()
+          .eq('id', id)
+          .eq('owner_phone', scope);
+    } catch (e) {
+      debugPrint('Hapus rencana belanja di cloud dilewati: $e');
+    }
+  }
+
+  Future<bool> sinkronkanDariCloud() async {
+    final scope = StorageScope.activeScope;
+    if (scope.isEmpty || scope == 'default') return false;
+    try {
+      final rows = await Supabase.instance.client
+          .from('simwar_rencana_belanja')
+          .select()
+          .eq('owner_phone', scope)
+          .order('updated_at', ascending: false);
+
+      if (rows.isNotEmpty) {
+        final List<ItemBelanja> cloudList = [];
+        final Set<String> seen = {};
+        for (final row in rows) {
+          final m = ItemBelanja.fromMap(Map<String, dynamic>.from(row));
+          if (m.id.isNotEmpty && seen.contains(m.id)) continue;
+          if (m.id.isNotEmpty) seen.add(m.id);
+          cloudList.add(m);
+        }
+        _list
+          ..clear()
+          ..addAll(cloudList);
+        await simpanKeLocalStorage();
+        return true;
+      }
+
+      if (_list.isNotEmpty) {
+        final payload = _list.map((i) => _toCloudRow(i, scope)).toList();
+        await Supabase.instance.client
+            .from('simwar_rencana_belanja')
+            .upsert(payload);
+      }
+      return true;
+    } catch (e) {
+      debugPrint('Cloud simwar_rencana_belanja belum aktif/offline: $e');
+      return false;
+    }
+  }
+
   void tambahItem(ItemBelanja item) {
+    _list.removeWhere((i) => i.id == item.id);
     _list.insert(0, item);
     simpanKeLocalStorage();
+    _upsertCloud(item);
   }
 
   void toggleStatus(String id) {
@@ -131,38 +215,44 @@ class RencanaBelanjaStore {
     if (idx != -1) {
       _list[idx].isSudahDibeli = !_list[idx].isSudahDibeli;
       simpanKeLocalStorage();
+      _upsertCloud(_list[idx]);
     }
   }
 
   void hapusItem(String id) {
     _list.removeWhere((i) => i.id == id);
     simpanKeLocalStorage();
+    _deleteCloud(id);
   }
 
   /// Sinkronisasi otomatis dari barang stok menipis
   void sinkronkanDariStokMenipis() {
     final menipis = BarangStore.instance.stokMenipis;
+    final List<ItemBelanja> added = [];
     for (var b in menipis) {
       final exists = _list.any((item) =>
           item.barangId == b.id ||
           item.nama.trim().toLowerCase() == b.nama.trim().toLowerCase());
       if (!exists) {
-        _list.add(
-          ItemBelanja(
-            id: 'rb-auto-${DateTime.now().millisecondsSinceEpoch}-${b.id}',
-            barangId: b.id,
-            nama: b.nama,
-            jumlah: b.batasMin * 2,
-            satuan: b.satuan,
-            estimasiHarga: b.hargaBeli,
-            tokoTujuan: b.namaPemasok ?? 'Grosir Berkah',
-            isSudahDibeli: false,
-            alasan: b.isKritis ? 'Stok Kritis' : 'Stok Menipis',
-          ),
+        final itemBaru = ItemBelanja(
+          id: 'rb-auto-${DateTime.now().millisecondsSinceEpoch}-${b.id}',
+          barangId: b.id,
+          nama: b.nama,
+          jumlah: b.batasMin > 0 ? b.batasMin * 2 : 10,
+          satuan: b.satuan,
+          estimasiHarga: b.hargaBeli,
+          tokoTujuan: b.namaPemasok ?? 'Grosir Berkah',
+          isSudahDibeli: false,
+          alasan: b.isKritis ? 'Stok Kritis' : 'Stok Menipis',
         );
+        _list.add(itemBaru);
+        added.add(itemBaru);
       }
     }
     simpanKeLocalStorage();
+    for (final a in added) {
+      _upsertCloud(a);
+    }
   }
 
   /// Terapkan barang yang sudah dibeli menjadi BarangMasuk & update stok
@@ -196,7 +286,9 @@ class RencanaBelanjaStore {
 
     BarangMasukStore.instance.tambahBarangMasuk(modelMasuk);
 
-    // Hapus barang yang sudah dibeli dari daftar belanja aktif
+    for (final ib in itemsBeli) {
+      _deleteCloud(ib.id);
+    }
     _list.removeWhere((i) => i.isSudahDibeli);
     simpanKeLocalStorage();
 

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:google_fonts/google_fonts.dart';
-import '../models/barang_model.dart';
 import '../models/pengaturan_warung_model.dart';
 import '../services/auth_service.dart';
 import '../services/session_data_service.dart';
@@ -100,9 +99,8 @@ class _LoginScreenState extends State<LoginScreen> {
       if (!mounted) return;
 
       if (pengguna != null) {
-        // Muat seluruh data warung milik akun aktif (Offline SharedPreferences + Supabase Cloud)
+        // Muat seluruh data warung milik akun aktif (sinkronisasi Supabase lanjut terurut di HomeScreen)
         await SessionDataService.loadAllForUser(pengguna);
-        BarangStore.instance.sinkronkanDariSupabase().catchError((_) {});
 
         if (!mounted) return;
         Navigator.pushReplacement(
@@ -168,53 +166,28 @@ class _LoginScreenState extends State<LoginScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // ── BAGIAN ATAS: Dekorasi, Status Bar, Brand, Warung ──
+                    // ── BAGIAN ATAS: Brand & Ilustrasi Warung ──
                     SizedBox(
-                      height: 424,
+                      height: 392,
                       child: Stack(
                         clipBehavior: Clip.none,
                         children: [
-                          // 1. Dekorasi Latar (Lingkaran & Titik Emas)
+                          // 1. Dekorasi Latar Lembut
                           Positioned(
                             left: 0,
                             top: 0,
                             right: 0,
-                            height: 430,
+                            height: 398,
                             child: SvgPicture.asset(
                               'assets/dekorasi.svg',
                               fit: BoxFit.fill,
                             ),
                           ),
 
-                          // 2. Status Bar Visual (Figma Mock)
-                          Positioned(
-                            left: 28,
-                            right: 28,
-                            top: 13,
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Text(
-                                  '09.41',
-                                  style: GoogleFonts.inter(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w600,
-                                    color: _krem,
-                                  ),
-                                ),
-                                SvgPicture.asset(
-                                  'assets/status-bar.svg',
-                                  width: 62,
-                                  height: 12,
-                                ),
-                              ],
-                            ),
-                          ),
-
-                          // 3. Brand: Logo, Title SIMWAR, Subtitle Warung Azzam
+                          // 2. Brand: Logo, Title SIMWAR, Subtitle
                           Positioned(
                             left: 24,
-                            top: 40,
+                            top: 20,
                             child: Container(
                               width: 44,
                               height: 44,
@@ -234,14 +207,14 @@ class _LoginScreenState extends State<LoginScreen> {
 
                           Positioned(
                             left: 24,
-                            top: 92,
+                            top: 74,
                             child: Text(
                               'SIMWAR',
                               style: GoogleFonts.fraunces(
-                                fontSize: 50,
+                                fontSize: 46,
                                 fontWeight: FontWeight.w900,
                                 color: _krem,
-                                letterSpacing: 3.0,
+                                letterSpacing: 2.5,
                                 height: 1.0,
                               ),
                             ),
@@ -250,26 +223,29 @@ class _LoginScreenState extends State<LoginScreen> {
                           Positioned(
                             left: 26,
                             right: 26,
-                            top: 150,
+                            top: 128,
                             child: Text(
-                              PengaturanStore.instance.pengaturan.namaWarung,
+                              PengaturanStore.instance.pengaturan.namaWarung ==
+                                      'Warung Saya'
+                                  ? 'Sistem Manajemen Warung'
+                                  : PengaturanStore
+                                      .instance.pengaturan.namaWarung,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: GoogleFonts.fraunces(
-                                fontSize: 24,
-                                fontWeight: FontWeight.w700,
-                                fontStyle: FontStyle.italic,
+                              style: GoogleFonts.inter(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
                                 color: _kuning,
-                                height: 1.0,
+                                height: 1.2,
                               ),
                             ),
                           ),
 
-                          // 4. Ilustrasi Warung Azzam Geometri Tetap (390 x 230 @ top 190)
+                          // 3. Ilustrasi Warung
                           Positioned(
                             left: 0,
                             right: 0,
-                            top: 190,
+                            top: 162,
                             child: Center(
                               child: _buildIlustrasiWarung(),
                             ),
