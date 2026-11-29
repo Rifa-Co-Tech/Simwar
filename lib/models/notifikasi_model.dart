@@ -150,7 +150,10 @@ class NotifikasiStore {
 
   void tandaiSemuaDibaca() {
     for (var n in _list) {
-      n.isRead = true;
+      if (!n.isRead) {
+        n.isRead = true;
+        if (n.id != 'welcome') _upsertCloud(n);
+      }
     }
     simpanKeLocalStorage();
   }
@@ -160,6 +163,7 @@ class NotifikasiStore {
     if (idx != -1) {
       _list[idx].isRead = true;
       simpanKeLocalStorage();
+      if (_list[idx].id != 'welcome') _upsertCloud(_list[idx]);
     }
   }
 
@@ -197,10 +201,13 @@ class NotifikasiStore {
     }
 
     if (notifBaru == null) {
-      final before = _list.length;
-      _list.removeWhere(isMatch);
-      if (_list.length != before) {
+      final removedIds = _list.where(isMatch).map((n) => n.id).toList();
+      if (removedIds.isNotEmpty) {
+        _list.removeWhere(isMatch);
         simpanKeLocalStorage();
+        for (final id in removedIds) {
+          _deleteCloud(id);
+        }
       }
       return false;
     }
@@ -211,17 +218,30 @@ class NotifikasiStore {
         existing.first.pesan == notifBaru.pesan) {
       if (existing.length > 1) {
         final keep = existing.first;
+        final duplicateIds =
+            existing.skip(1).map((n) => n.id).where((id) => id != keep.id).toList();
         _list.removeWhere(isMatch);
         _list.insert(0, keep);
         simpanKeLocalStorage();
+        for (final id in duplicateIds) {
+          _deleteCloud(id);
+        }
       }
       return false;
     }
 
     // Hapus semua notif stok lama untuk barang ini agar tidak menumpuk, ganti dengan notif terbaru
+    final oldIds = existing
+        .map((n) => n.id)
+        .where((id) => id != notifBaru.id)
+        .toList();
     _list.removeWhere(isMatch);
     _list.insert(0, notifBaru);
     simpanKeLocalStorage();
+    for (final id in oldIds) {
+      _deleteCloud(id);
+    }
+    _upsertCloud(notifBaru);
     return true;
   }
 
@@ -241,10 +261,13 @@ class NotifikasiStore {
     }
 
     if (notifBaru == null) {
-      final before = _list.length;
-      _list.removeWhere(isMatch);
-      if (_list.length != before) {
+      final removedIds = _list.where(isMatch).map((n) => n.id).toList();
+      if (removedIds.isNotEmpty) {
+        _list.removeWhere(isMatch);
         simpanKeLocalStorage();
+        for (final id in removedIds) {
+          _deleteCloud(id);
+        }
       }
       return false;
     }
@@ -253,16 +276,29 @@ class NotifikasiStore {
     if (existing.isNotEmpty && existing.first.pesan == notifBaru.pesan) {
       if (existing.length > 1) {
         final keep = existing.first;
+        final duplicateIds =
+            existing.skip(1).map((n) => n.id).where((id) => id != keep.id).toList();
         _list.removeWhere(isMatch);
         _list.insert(0, keep);
         simpanKeLocalStorage();
+        for (final id in duplicateIds) {
+          _deleteCloud(id);
+        }
       }
       return false;
     }
 
+    final oldIds = existing
+        .map((n) => n.id)
+        .where((id) => id != notifBaru.id)
+        .toList();
     _list.removeWhere(isMatch);
     _list.insert(0, notifBaru);
     simpanKeLocalStorage();
+    for (final id in oldIds) {
+      _deleteCloud(id);
+    }
+    _upsertCloud(notifBaru);
     return true;
   }
 
@@ -315,11 +351,31 @@ class NotifikasiStore {
       if (rows.isNotEmpty) {
         final List<NotifikasiModel> cloudList = [];
         final Set<String> seen = {};
+        final Set<String> seenStockTitles = {};
         for (final row in rows) {
           final m = NotifikasiModel.fromMap(Map<String, dynamic>.from(row));
           if (m.id.isNotEmpty && seen.contains(m.id)) continue;
+          if (m.kategori == KategoriNotif.stok &&
+              (m.judul.startsWith('Stok Menipis:') ||
+                  m.judul.startsWith('Stok Habis:'))) {
+            final namaBrg =
+                m.judul.split(':').skip(1).join(':').trim().toLowerCase();
+            if (namaBrg.isNotEmpty && seenStockTitles.contains(namaBrg)) {
+              continue;
+            }
+            if (namaBrg.isNotEmpty) seenStockTitles.add(namaBrg);
+          }
           if (m.id.isNotEmpty) seen.add(m.id);
           cloudList.add(m);
+        }
+        // Pertahankan notif stok/exp lokal yang mungkin baru dibuat & sedang upload ke cloud
+        for (final local in _list) {
+          if ((local.id.startsWith('stok_item_') ||
+                  local.id.startsWith('exp_item_')) &&
+              !seen.contains(local.id)) {
+            cloudList.add(local);
+            seen.add(local.id);
+          }
         }
         _list
           ..clear()

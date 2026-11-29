@@ -49,6 +49,7 @@ class CloudSyncService {
     final scope = StorageScope.activeScope;
     if (scope.isEmpty || scope == 'default') return;
 
+    await PeringatanService.instance.muatStatusTerkirim();
     await syncAll(showAlertsOnDiff: false);
 
     if (_subscribedScope != scope) {
@@ -98,7 +99,6 @@ class CloudSyncService {
         'simwar_barang_masuk',
         'simwar_rencana_belanja',
         'simwar_laporan',
-        'simwar_notifikasi',
       ];
 
       for (final tbl in tables) {

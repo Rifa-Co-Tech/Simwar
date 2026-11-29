@@ -1,8 +1,11 @@
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/barang_model.dart';
 import '../models/notifikasi_model.dart';
 import '../models/pengaturan_warung_model.dart';
+import 'storage_scope.dart';
 
 /// Model payload untuk peringatan stok/kedaluwarsa
 class PeringatanAlert {
@@ -39,14 +42,50 @@ class PeringatanService {
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
   bool _isInitialized = false;
-  final Set<String> _sentOsNotifKeys = {};
+  bool _statesLoaded = false;
+  String _loadedScope = '';
+
+  /// Peta fingerprint notifikasi OS yang sudah pernah ditampilkan (persisten per akun/warung)
+  /// agar notifikasi untuk kondisi stok/kedaluwarsa/laporan yang sama TIDAK PERNAH muncul berulang.
+  final Map<String, String> _alertedStates = {};
+
+  static String get _prefKey => StorageScope.key('simwar_alerted_os_v1');
 
   /// Notifier fallback khusus preview Web (di Android langsung tampil sebagai Heads-Up OS)
   final ValueNotifier<PeringatanAlert?> alertBannerAktif = ValueNotifier(null);
 
   void resetSession() {
-    _sentOsNotifKeys.clear();
+    _alertedStates.clear();
+    _statesLoaded = false;
+    _loadedScope = '';
     alertBannerAktif.value = null;
+  }
+
+  Future<void> muatStatusTerkirim() async {
+    final scope = StorageScope.activeScope;
+    if (_statesLoaded && _loadedScope == scope) return;
+    _statesLoaded = true;
+    _loadedScope = scope;
+    _alertedStates.clear();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_prefKey);
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          decoded.forEach((k, v) {
+            _alertedStates[k.toString()] = v.toString();
+          });
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _simpanStatusTerkirim() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefKey, jsonEncode(_alertedStates));
+    } catch (_) {}
   }
 
   Future<void> init() async {
@@ -127,8 +166,10 @@ class PeringatanService {
     required String judul,
     required String pesan,
   }) async {
-    if (_sentOsNotifKeys.contains(keyId)) return;
-    _sentOsNotifKeys.add(keyId);
+    await muatStatusTerkirim();
+    if (_alertedStates[keyId] == 'sent') return;
+    _alertedStates[keyId] = 'sent';
+    _simpanStatusTerkirim();
     await _tampilkanHeadsUpSistem(
       notificationId: keyId.hashCode & 0x7FFFFFFF,
       judul: judul,
@@ -136,17 +177,20 @@ class PeringatanService {
     );
   }
 
-  /// Menjalankan pemindaian seluruh barang di toko tanpa menumpuk notifikasi lama
+  /// Menjalankan pemindaian seluruh barang di toko tanpa menumpuk atau mengulang notifikasi yang sama
   void periksaSemuaPeringatan() {
     final cfg = PengaturanStore.instance.pengaturan;
     final barangList = BarangStore.instance.semua;
     final batasHariExp =
         cfg.hariPeringatanKedaluwarsa > 0 ? cfg.hariPeringatanKedaluwarsa : 3;
     PeringatanAlert? alertTerpenting;
+    bool stateChanged = false;
 
     for (final b in barangList) {
-      final int expOsId = ('exp_item_${b.id}').hashCode & 0x7FFFFFFF;
-      final int stokOsId = ('stok_item_${b.id}').hashCode & 0x7FFFFFFF;
+      final String expStateKey = 'exp_item_${b.id}';
+      final String stokStateKey = 'stok_item_${b.id}';
+      final int expOsId = expStateKey.hashCode & 0x7FFFFFFF;
+      final int stokOsId = stokStateKey.hashCode & 0x7FFFFFFF;
 
       // ── 1. Cek Kedaluwarsa: <= batasHariExp ───────────────────────────────
       if (cfg.notifKedaluwarsa && b.tglKedaluwarsa != null) {
@@ -166,7 +210,7 @@ class PeringatanService {
 
           final judulExp = 'Peringatan Kedaluwarsa: ${b.nama}';
           final notif = NotifikasiModel(
-            id: 'exp_item_${b.id}',
+            id: expStateKey,
             judul: judulExp,
             pesan: statusPesan,
             waktu: DateTime.now(),
@@ -180,7 +224,12 @@ class PeringatanService {
             namaBarang: b.nama,
             notifBaru: notif,
           );
-          if (isUpdated) {
+          final String expFingerprint = '$sisaHari|$judulExp';
+          final bool belumPernahBunyi =
+              _alertedStates[expStateKey] != expFingerprint;
+          if (isUpdated && belumPernahBunyi) {
+            _alertedStates[expStateKey] = expFingerprint;
+            stateChanged = true;
             _tampilkanHeadsUpSistem(
               notificationId: expOsId,
               judul: judulExp,
@@ -195,6 +244,9 @@ class PeringatanService {
               sisa: sisaHari,
               waktu: DateTime.now(),
             );
+          } else if (belumPernahBunyi) {
+            _alertedStates[expStateKey] = expFingerprint;
+            stateChanged = true;
           }
         } else {
           NotifikasiStore.instance.sinkronNotifikasiKedaluwarsaBarang(
@@ -202,6 +254,9 @@ class PeringatanService {
             namaBarang: b.nama,
             notifBaru: null,
           );
+          if (_alertedStates.remove(expStateKey) != null) {
+            stateChanged = true;
+          }
           _batalkanNotifSistem(expOsId);
         }
       }
@@ -216,7 +271,7 @@ class PeringatanService {
         final judulStok =
             b.stok == 0 ? 'Stok Habis: ${b.nama}' : 'Stok Menipis: ${b.nama}';
         final notif = NotifikasiModel(
-          id: 'stok_item_${b.id}',
+          id: stokStateKey,
           judul: judulStok,
           pesan: statusPesan,
           waktu: DateTime.now(),
@@ -229,7 +284,12 @@ class PeringatanService {
           namaBarang: b.nama,
           notifBaru: notif,
         );
-        if (isUpdated) {
+        final String stokFingerprint = '${b.stok}|$batasStok';
+        final bool belumPernahBunyi =
+            _alertedStates[stokStateKey] != stokFingerprint;
+        if (isUpdated && belumPernahBunyi) {
+          _alertedStates[stokStateKey] = stokFingerprint;
+          stateChanged = true;
           _tampilkanHeadsUpSistem(
             notificationId: stokOsId,
             judul: judulStok,
@@ -244,6 +304,9 @@ class PeringatanService {
             sisa: b.stok,
             waktu: DateTime.now(),
           );
+        } else if (belumPernahBunyi) {
+          _alertedStates[stokStateKey] = stokFingerprint;
+          stateChanged = true;
         }
       } else {
         NotifikasiStore.instance.sinkronNotifikasiStokBarang(
@@ -251,8 +314,15 @@ class PeringatanService {
           namaBarang: b.nama,
           notifBaru: null,
         );
+        if (_alertedStates.remove(stokStateKey) != null) {
+          stateChanged = true;
+        }
         _batalkanNotifSistem(stokOsId);
       }
+    }
+
+    if (stateChanged) {
+      _simpanStatusTerkirim();
     }
 
     if (kIsWeb && alertTerpenting != null) {

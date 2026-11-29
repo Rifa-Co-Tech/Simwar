@@ -6,7 +6,6 @@ import '../models/barang_model.dart';
 import '../models/laporan_model.dart';
 import '../models/notifikasi_model.dart';
 import '../services/cloud_sync_service.dart';
-import '../services/peringatan_service.dart';
 import '../widgets/produk_image_widget.dart';
 
 class DetailLaporanScreen extends StatefulWidget {
@@ -114,7 +113,7 @@ class _DetailLaporanScreenState extends State<DetailLaporanScreen> {
 
     LaporanStore.instance.balasLaporan(widget.idLaporan, text);
 
-    // Simpan ke pusat notifikasi & kirim heads-up agar penjaga langsung mengetahui balasan
+    // Simpan ke pusat notifikasi (HP Penjaga akan menerima heads-up otomatis via CloudSyncService)
     final notifId =
         'balasan_${widget.idLaporan}_${DateTime.now().millisecondsSinceEpoch}';
     NotifikasiStore.instance.tambahNotifikasi(
@@ -127,11 +126,6 @@ class _DetailLaporanScreenState extends State<DetailLaporanScreen> {
         routeTarget: 'laporan',
         isRead: false,
       ),
-    );
-    PeringatanService.instance.tampilkanNotifLaporan(
-      keyId: notifId,
-      judul: 'Balasan Pemilik: ${widget.judul}',
-      pesan: text,
     );
 
     if (!mounted) return;

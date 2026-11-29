@@ -88,6 +88,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _muatDanSinkronkanDataAwal() async {
     await SessionDataService.loadAllForUser(_penggunaAktif);
+    await PeringatanService.instance.muatStatusTerkirim();
     if (mounted) setState(() {});
     PeringatanService.instance.periksaSemuaPeringatan();
 
