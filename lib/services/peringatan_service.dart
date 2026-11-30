@@ -96,7 +96,7 @@ class PeringatanService {
     try {
       const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
       await _plugin.initialize(
-        settings: const InitializationSettings(android: androidInit),
+        const InitializationSettings(android: androidInit),
       );
 
       final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
@@ -143,10 +143,10 @@ class PeringatanService {
         styleInformation: BigTextStyleInformation(pesan),
       );
       await _plugin.show(
-        id: notificationId,
-        title: judul,
-        body: pesan,
-        notificationDetails: NotificationDetails(android: androidDetails),
+        notificationId,
+        judul,
+        pesan,
+        NotificationDetails(android: androidDetails),
       );
     } catch (e) {
       debugPrint('Gagal menampilkan notifikasi heads-up Android: $e');
@@ -156,7 +156,7 @@ class PeringatanService {
   Future<void> _batalkanNotifSistem(int notificationId) async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
     try {
-      await _plugin.cancel(id: notificationId);
+      await _plugin.cancel(notificationId);
     } catch (_) {}
   }
 

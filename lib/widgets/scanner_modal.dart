@@ -225,7 +225,7 @@ class _PindaiBarcodeModalState extends State<PindaiBarcodeModal>
                         }
                       }
                     },
-                    errorBuilder: (context, error) {
+                    errorBuilder: (context, error, child) {
                       return Center(
                         child: Padding(
                           padding: const EdgeInsets.all(20),

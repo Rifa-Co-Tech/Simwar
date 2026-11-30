@@ -15,12 +15,20 @@ dependencies:
   shared_preferences: ^2.2.2
   cupertino_icons: ^1.0.6
   http: ^1.2.0
-  mobile_scanner: ^7.5.0
-  image_picker: ^1.2.4
-  share_plus: ^13.3.1
-  path_provider: ^2.1.6
+  mobile_scanner: ^6.0.7
+  image_picker: ^1.1.2
+  share_plus: ^10.1.4
+  path_provider: ^2.1.5
   excel: ^4.0.6
-  flutter_local_notifications: ^23.0.4
+  flutter_local_notifications: ^18.0.1
+
+dependency_overrides:
+  app_links: 6.4.1
+  url_launcher_android: 6.3.14
+  image_picker_android: 0.8.12+19
+  shared_preferences_android: 2.4.1
+  flutter_plugin_android_lifecycle: 2.0.24
+  path_provider_android: 2.2.15
 
 dev_dependencies:
   flutter_test:
