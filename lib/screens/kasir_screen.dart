@@ -101,10 +101,44 @@ class _KasirScreenState extends State<KasirScreen> {
     );
   }
 
+  Map<String, int> _getQtyDiKeranjangMap() {
+    final map = <String, int>{};
+    for (final k in _keranjang) {
+      if (k.id.isNotEmpty) {
+        map[k.id] = (map[k.id] ?? 0) + k.jumlah;
+      }
+    }
+    return map;
+  }
+
   void _tambahKuantiti(int index) {
     final item = _keranjang[index];
     final stokTersedia = _getStokTersedia(item.id, item.nama);
     if (item.jumlah >= stokTersedia) {
+      // Cek apakah ada batch lain (barcode / nama sama) yang masih punya stok (FEFO rollover)
+      final currentBarang = BarangStore.instance.cariById(item.id);
+      final lookupKey =
+          (currentBarang != null && currentBarang.barcode.trim().isNotEmpty)
+              ? currentBarang.barcode.trim()
+              : item.nama;
+      final qtyMap = _getQtyDiKeranjangMap();
+      final nextBatch = BarangStore.instance.pilihBatchPrioritas(
+        barcodeAtauNama: lookupKey,
+        qtyDiKeranjangById: qtyMap,
+      );
+      if (nextBatch != null &&
+          nextBatch.id != item.id &&
+          nextBatch.stok > (qtyMap[nextBatch.id] ?? 0)) {
+        _tambahBarangManual(ItemKeranjang(
+          id: nextBatch.id,
+          nama: nextBatch.nama,
+          harga: nextBatch.hargaJual,
+          satuan: nextBatch.satuan,
+          jumlah: 1,
+        ));
+        return;
+      }
+
       _tampilkanPeringatanStok(
         'Stok tidak mencukupi!\nSisa stok "${item.nama}" di kelola barang hanya $stokTersedia ${item.satuan}.',
       );
@@ -146,6 +180,7 @@ class _KasirScreenState extends State<KasirScreen> {
       backgroundColor: Colors.transparent,
       builder: (ctx) => PindaiBarcodeModal(
         katalog: _katalogBarang,
+        getQtyDiKeranjang: _getQtyDiKeranjangMap,
         onBarangTerpindai: (item) {
           _tambahBarangManual(item);
         },
@@ -289,13 +324,15 @@ class _KasirScreenState extends State<KasirScreen> {
                                     ),
                                     const SizedBox(width: 6),
                                     Text(
-                                      '• Stok: ${item.stok}',
+                                      item.tglKedaluwarsa != null
+                                          ? '• Stok: ${item.stok} · Exp ${SimwarFormatter.tanggalPendek(item.tglKedaluwarsa!)}'
+                                          : '• Stok: ${item.stok}',
                                       style: GoogleFonts.inter(
-                                        fontSize: 12,
+                                        fontSize: 11.5,
                                         fontWeight: FontWeight.w600,
                                         color: habis
                                             ? const Color(0xFFC8401E)
-                                            : (item.isStokMenipis
+                                            : (item.isStokMenipis || item.isHampirKedaluwarsa
                                                 ? const Color(0xFFBE780A)
                                                 : _hijauAksi),
                                       ),
@@ -355,9 +392,11 @@ class _KasirScreenState extends State<KasirScreen> {
       return;
     }
 
-    final existingIndex = _keranjang.indexWhere((k) =>
-        (k.id.isNotEmpty && k.id == item.id) ||
-        k.nama.trim().toLowerCase() == item.nama.trim().toLowerCase());
+    final existingIndex = item.id.isNotEmpty
+        ? _keranjang.indexWhere((k) => k.id == item.id)
+        : _keranjang.indexWhere(
+            (k) => k.nama.trim().toLowerCase() == item.nama.trim().toLowerCase(),
+          );
 
     if (existingIndex >= 0) {
       if (_keranjang[existingIndex].jumlah >= stokTersedia) {
@@ -841,12 +880,16 @@ class _KasirScreenState extends State<KasirScreen> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '${_formatRupiah(item.harga)} / ${item.satuan}',
+                  barangRef?.tglKedaluwarsa != null
+                      ? '${_formatRupiah(item.harga)} / ${item.satuan} · Exp ${SimwarFormatter.tanggalPendek(barangRef!.tglKedaluwarsa!)}'
+                      : '${_formatRupiah(item.harga)} / ${item.satuan}',
                   style: GoogleFonts.inter(
                     fontSize: 12,
                     fontWeight: FontWeight.w400,
                     color: _abuTeks,
                   ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
                 const SizedBox(height: 6),
 

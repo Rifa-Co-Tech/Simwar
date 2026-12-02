@@ -365,10 +365,27 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
       NotifikasiStore.instance.tandaiDibaca(notif.id);
     });
 
-    if (notif.routeTarget == 'stok') {
+    if (notif.routeTarget == 'kedaluwarsa' ||
+        notif.id.startsWith('exp_') ||
+        notif.judul.toLowerCase().contains('kedaluwarsa')) {
       Navigator.push(
         context,
-        MaterialPageRoute(builder: (_) => StokScreen(pengguna: widget.pengguna)),
+        MaterialPageRoute(
+          builder: (_) => StokScreen(
+            pengguna: widget.pengguna,
+            initialTab: 'kedaluwarsa',
+          ),
+        ),
+      );
+    } else if (notif.routeTarget == 'stok') {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => StokScreen(
+            pengguna: widget.pengguna,
+            initialTab: 'stok',
+          ),
+        ),
       );
     } else if (notif.routeTarget == 'laporan') {
       if (_isPemilik) {

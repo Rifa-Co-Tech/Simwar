@@ -54,11 +54,22 @@ class PeringatanService {
   /// Notifier fallback khusus preview Web (di Android langsung tampil sebagai Heads-Up OS)
   final ValueNotifier<PeringatanAlert?> alertBannerAktif = ValueNotifier(null);
 
+  /// Target rute tertunda ketika pengguna menekan notifikasi sistem Android
+  /// ('stok' | 'kedaluwarsa' | 'laporan').
+  final ValueNotifier<String?> pendingRoutePayload = ValueNotifier(null);
+
+  String? consumePendingRoutePayload() {
+    final val = pendingRoutePayload.value;
+    pendingRoutePayload.value = null;
+    return val;
+  }
+
   void resetSession() {
     _alertedStates.clear();
     _statesLoaded = false;
     _loadedScope = '';
     alertBannerAktif.value = null;
+    pendingRoutePayload.value = null;
   }
 
   Future<void> muatStatusTerkirim() async {
@@ -97,7 +108,24 @@ class PeringatanService {
       const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
       await _plugin.initialize(
         const InitializationSettings(android: androidInit),
+        onDidReceiveNotificationResponse: (NotificationResponse response) {
+          final payload = response.payload?.trim();
+          if (payload != null && payload.isNotEmpty) {
+            // Reset singkat lalu set ulang agar listener tetap terpanggil meski payload sama
+            pendingRoutePayload.value = null;
+            pendingRoutePayload.value = payload;
+          }
+        },
       );
+
+      // Tangani kasus aplikasi dibuka dari kondisi tertutup lewat klik notifikasi sistem
+      final launchDetails = await _plugin.getNotificationAppLaunchDetails();
+      if (launchDetails?.didNotificationLaunchApp == true) {
+        final launchPayload = launchDetails?.notificationResponse?.payload?.trim();
+        if (launchPayload != null && launchPayload.isNotEmpty) {
+          pendingRoutePayload.value = launchPayload;
+        }
+      }
 
       final androidPlugin = _plugin.resolvePlatformSpecificImplementation<
           AndroidFlutterLocalNotificationsPlugin>();
@@ -123,6 +151,7 @@ class PeringatanService {
     required int notificationId,
     required String judul,
     required String pesan,
+    String? payload,
   }) async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
 
@@ -147,6 +176,7 @@ class PeringatanService {
         judul,
         pesan,
         NotificationDetails(android: androidDetails),
+        payload: payload,
       );
     } catch (e) {
       debugPrint('Gagal menampilkan notifikasi heads-up Android: $e');
@@ -174,6 +204,7 @@ class PeringatanService {
       notificationId: keyId.hashCode & 0x7FFFFFFF,
       judul: judul,
       pesan: pesan,
+      payload: 'laporan',
     );
   }
 
@@ -215,7 +246,7 @@ class PeringatanService {
             pesan: statusPesan,
             waktu: DateTime.now(),
             kategori: KategoriNotif.stok,
-            routeTarget: 'stok',
+            routeTarget: 'kedaluwarsa',
             isRead: false,
           );
           final isUpdated =
@@ -234,6 +265,7 @@ class PeringatanService {
               notificationId: expOsId,
               judul: judulExp,
               pesan: statusPesan,
+              payload: 'kedaluwarsa',
             );
             alertTerpenting ??= PeringatanAlert(
               id: notif.id,
@@ -294,6 +326,7 @@ class PeringatanService {
             notificationId: stokOsId,
             judul: judulStok,
             pesan: statusPesan,
+            payload: 'stok',
           );
           alertTerpenting ??= PeringatanAlert(
             id: notif.id,

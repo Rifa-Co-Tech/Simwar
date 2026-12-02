@@ -207,6 +207,11 @@ class BarangStore {
     _syncFuture = null;
   }
 
+  static String _expKey(DateTime? d) {
+    if (d == null) return '';
+    return '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+  }
+
   List<BarangModel> _deduplicateItems(List<BarangModel> items) {
     final List<BarangModel> result = [];
     final Set<String> seenIds = {};
@@ -225,8 +230,10 @@ class BarangStore {
         continue;
       }
 
+      // Sertakan tanggal kedaluwarsa agar produk dengan barcode sama namun beda
+      // tanggal kedaluwarsa (multi-batch FEFO) tetap tersimpan terpisah.
       final cloneKey =
-          '${b.nama.trim().toLowerCase()}|${b.barcode.trim().toLowerCase()}|${b.isTitipan}';
+          '${b.nama.trim().toLowerCase()}|${b.barcode.trim().toLowerCase()}|${b.isTitipan}|${_expKey(b.tglKedaluwarsa)}';
       if (seenClones.containsKey(cloneKey)) {
         final existing = seenClones[cloneKey]!;
         if ((existing.fotoPath == null || existing.fotoPath!.isEmpty) &&
@@ -277,6 +284,60 @@ class BarangStore {
     } catch (_) {
       return null;
     }
+  }
+
+  /// Pilih batch terbaik berdasarkan prioritas **FEFO (First Expired, First Out)**
+  /// dan **stok paling sedikit duluan** saat ada beberapa produk/batch dengan barcode
+  /// atau nama yang sama. Otomatis lanjut ke batch berikutnya jika batch prioritas
+  /// sudah terambil penuh di keranjang (`qtyDiKeranjangById`).
+  BarangModel? pilihBatchPrioritas({
+    required String barcodeAtauNama,
+    Map<String, int> qtyDiKeranjangById = const {},
+  }) {
+    final clean = barcodeAtauNama.trim();
+    if (clean.isEmpty) return null;
+    final lower = clean.toLowerCase();
+
+    // 1. Utamakan pencocokan berdasarkan barcode (bisa multi-batch / beda nama)
+    List<BarangModel> matches = _list
+        .where((b) => b.barcode.trim().isNotEmpty && b.barcode.trim() == clean)
+        .toList();
+
+    // 2. Jika tidak ada barcode yang cocok, cocokkan berdasarkan nama barang
+    if (matches.isEmpty) {
+      matches = _list
+          .where((b) => b.nama.trim().toLowerCase() == lower)
+          .toList();
+    }
+    if (matches.isEmpty) return null;
+
+    int sisaTersedia(BarangModel b) =>
+        b.stok - (qtyDiKeranjangById[b.id] ?? 0);
+
+    int compareBatch(BarangModel a, BarangModel b) {
+      // Prioritas 1: Yang punya tanggal kedaluwarsa didahulukan daripada yang tanpa tanggal
+      final expA = a.tglKedaluwarsa;
+      final expB = b.tglKedaluwarsa;
+      if (expA != null && expB == null) return -1;
+      if (expA == null && expB != null) return 1;
+      if (expA != null && expB != null) {
+        final cmpExp = expA.compareTo(expB);
+        if (cmpExp != 0) return cmpExp; // Kedaluwarsa paling dekat diambil duluan
+      }
+      // Prioritas 2: Stok sisa paling sedikit diambil duluan agar batch lama cepat habis
+      return sisaTersedia(a).compareTo(sisaTersedia(b));
+    }
+
+    final available = matches.where((b) => sisaTersedia(b) > 0).toList();
+    if (available.isNotEmpty) {
+      available.sort(compareBatch);
+      return available.first;
+    }
+
+    // Jika semua batch habis / sudah penuh di keranjang, kembalikan batch prioritas pertama
+    // agar Kasir bisa menampilkan pesan peringatan stok habis yang tepat.
+    matches.sort(compareBatch);
+    return matches.first;
   }
 
   // ── 1. Local Storage Persistence (SharedPreferences) ──────────────────────
@@ -353,12 +414,14 @@ class BarangStore {
 
   // ── 2. Operasi Data (Tambah, Ubah, Hapus, Kurang Stok) ─────────────────────
   void tambahBarang(BarangModel barang) {
+    final newExp = _expKey(barang.tglKedaluwarsa);
     final existingIdx = _list.indexWhere((b) =>
         (barang.id.isNotEmpty && b.id == barang.id) ||
         (b.nama.trim().toLowerCase() == barang.nama.trim().toLowerCase() &&
             b.barcode.trim().toLowerCase() ==
                 barang.barcode.trim().toLowerCase() &&
-            b.isTitipan == barang.isTitipan));
+            b.isTitipan == barang.isTitipan &&
+            _expKey(b.tglKedaluwarsa) == newExp));
     if (existingIdx != -1) {
       final oldId = _list[existingIdx].id;
       if (int.tryParse(oldId) != null && int.tryParse(barang.id) == null) {
@@ -420,7 +483,14 @@ class BarangStore {
   }
 
   void ubahBarang(BarangModel barang) {
-    final idx = _list.indexWhere((b) => b.id == barang.id || b.nama.trim().toLowerCase() == barang.nama.trim().toLowerCase());
+    int idx = barang.id.isNotEmpty
+        ? _list.indexWhere((b) => b.id == barang.id)
+        : -1;
+    if (idx == -1) {
+      idx = _list.indexWhere(
+        (b) => b.nama.trim().toLowerCase() == barang.nama.trim().toLowerCase(),
+      );
+    }
     if (idx != -1) {
       _list[idx] = barang;
     }
@@ -536,9 +606,12 @@ class BarangStore {
   }
 
   void kurangiStok(String id, String nama, int jumlah) {
-    final idx = _list.indexWhere((b) =>
-        (id.isNotEmpty && b.id == id) ||
-        b.nama.trim().toLowerCase() == nama.trim().toLowerCase());
+    int idx = id.isNotEmpty ? _list.indexWhere((b) => b.id == id) : -1;
+    if (idx == -1) {
+      idx = _list.indexWhere(
+        (b) => b.nama.trim().toLowerCase() == nama.trim().toLowerCase(),
+      );
+    }
     if (idx != -1) {
       final b = _list[idx];
       b.stok = (b.stok - jumlah) >= 0 ? (b.stok - jumlah) : 0;

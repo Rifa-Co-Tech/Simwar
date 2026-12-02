@@ -74,16 +74,41 @@ class _HomeScreenState extends State<HomeScreen> {
     super.initState();
     _penggunaAktif = widget.pengguna;
     CloudSyncService.instance.dataVersion.addListener(_onCloudDataChanged);
+    PeringatanService.instance.pendingRoutePayload
+        .addListener(_onNotificationTapped);
 
     _clockTimer = Timer.periodic(const Duration(seconds: 15), (_) {
       if (mounted) setState(() {});
     });
 
-    // 0. Inisialisasi Android Heads-Up System Notification & minta izin Android 13+
-    PeringatanService.instance.init();
+    // 0. Inisialisasi Android Heads-Up System Notification & cek jika dibuka dari klik notif
+    PeringatanService.instance.init().then((_) {
+      if (mounted) _onNotificationTapped();
+    });
 
     // 1. Muat data lokal terlebih dahulu secara berurutan, lalu mulai Full Online Cloud Sync + Realtime
     _muatDanSinkronkanDataAwal();
+  }
+
+  void _onNotificationTapped() {
+    if (!mounted) return;
+    final route = PeringatanService.instance.consumePendingRoutePayload();
+    if (route == null || route.isEmpty) return;
+
+    // Jika sedang di halaman lain di atas HomeScreen, kembali dulu ke HomeScreen
+    Navigator.of(context).popUntil((r) => r.isFirst);
+
+    setState(() {
+      if (route == 'kedaluwarsa') {
+        _stokInitialTab = 'kedaluwarsa';
+        _currentNavIndex = 2;
+      } else if (route == 'stok') {
+        _stokInitialTab = 'stok';
+        _currentNavIndex = 2;
+      } else if (route == 'laporan') {
+        _currentNavIndex = _isPemilik ? 4 : 3;
+      }
+    });
   }
 
   Future<void> _muatDanSinkronkanDataAwal() async {
@@ -99,6 +124,8 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     CloudSyncService.instance.dataVersion.removeListener(_onCloudDataChanged);
+    PeringatanService.instance.pendingRoutePayload
+        .removeListener(_onNotificationTapped);
     _clockTimer?.cancel();
     _scrollController.dispose();
     super.dispose();

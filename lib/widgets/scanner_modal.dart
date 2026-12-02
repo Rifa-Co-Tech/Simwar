@@ -3,6 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import '../models/barang_model.dart';
 import '../models/item_keranjang.dart';
+import '../utils/formatters.dart';
 import 'barcode_widget.dart';
 
 /// SIMWAR — Modal Pemindai Barcode Kasir dengan Kamera HP Asli & Scanner Gun USB
@@ -10,12 +11,14 @@ class PindaiBarcodeModal extends StatefulWidget {
   final List<ItemKeranjang> katalog;
   final Function(ItemKeranjang item) onBarangTerpindai;
   final Function(String barcode)? onBarcodeRawTerdeteksi;
+  final Map<String, int> Function()? getQtyDiKeranjang;
 
   const PindaiBarcodeModal({
     super.key,
     required this.katalog,
     required this.onBarangTerpindai,
     this.onBarcodeRawTerdeteksi,
+    this.getQtyDiKeranjang,
   });
 
   @override
@@ -84,25 +87,17 @@ class _PindaiBarcodeModalState extends State<PindaiBarcodeModal>
       return;
     }
 
-    // Cari di katalog barang
+    // Cari di katalog barang berdasarkan prioritas FEFO (kedaluwarsa terdekat) & stok terkecil
     ItemKeranjang? ditemukan;
+    String infoBatch = '';
 
-    final barangKatalog = BarangStore.instance.semua.firstWhere(
-      (b) =>
-          (b.barcode.isNotEmpty && b.barcode == cleanCode) ||
-          b.nama.toLowerCase() == cleanCode.toLowerCase(),
-      orElse: () => BarangModel(
-        id: '',
-        nama: '',
-        barcode: '',
-        kategori: '',
-        hargaBeli: 0,
-        hargaJual: 0,
-        stok: 0,
-      ),
+    final qtyMap = widget.getQtyDiKeranjang?.call() ?? const <String, int>{};
+    final barangKatalog = BarangStore.instance.pilihBatchPrioritas(
+      barcodeAtauNama: cleanCode,
+      qtyDiKeranjangById: qtyMap,
     );
 
-    if (barangKatalog.id.isNotEmpty) {
+    if (barangKatalog != null) {
       ditemukan = ItemKeranjang(
         id: barangKatalog.id,
         nama: barangKatalog.nama,
@@ -110,6 +105,10 @@ class _PindaiBarcodeModalState extends State<PindaiBarcodeModal>
         jumlah: 1,
         satuan: barangKatalog.satuan,
       );
+      if (barangKatalog.tglKedaluwarsa != null) {
+        infoBatch =
+            ' (Exp ${SimwarFormatter.tanggalPendek(barangKatalog.tglKedaluwarsa!)})';
+      }
     } else {
       final idx = widget.katalog.indexWhere(
         (k) => k.nama.toLowerCase().contains(cleanCode.toLowerCase()),
@@ -123,7 +122,7 @@ class _PindaiBarcodeModalState extends State<PindaiBarcodeModal>
       widget.onBarangTerpindai(ditemukan);
       setState(() {
         _pesanError = null;
-        _terakhirDipindai = '${ditemukan!.nama} dimasukkan ke keranjang!';
+        _terakhirDipindai = '${ditemukan!.nama}$infoBatch dimasukkan ke keranjang!';
         _barcodeInputCtrl.clear();
       });
       _inputFocus.requestFocus();

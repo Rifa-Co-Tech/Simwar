@@ -327,13 +327,35 @@ class _KelolaBarangScreenState extends State<KelolaBarangScreen> {
                   overflow: TextOverflow.ellipsis,
                 ),
                 const SizedBox(height: 2),
-                Text(
-                  'Stok ${b.stok} ${b.satuan}',
-                  style: GoogleFonts.inter(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: b.isStokMenipis ? const Color(0xFFC8401E) : const Color(0xFF1F2D26),
-                  ),
+                Row(
+                  children: [
+                    Text(
+                      'Stok ${b.stok} ${b.satuan}',
+                      style: GoogleFonts.inter(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: b.isStokMenipis
+                            ? const Color(0xFFC8401E)
+                            : const Color(0xFF1F2D26),
+                      ),
+                    ),
+                    if (b.tglKedaluwarsa != null) ...[
+                      Flexible(
+                        child: Text(
+                          ' · Exp ${SimwarFormatter.tanggalPendek(b.tglKedaluwarsa!)}',
+                          style: GoogleFonts.inter(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: b.isHampirKedaluwarsa
+                                ? const Color(0xFFC8401E)
+                                : _abuTeks,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ],
             ),
