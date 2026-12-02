@@ -383,7 +383,7 @@ class _NotifikasiScreenState extends State<NotifikasiScreen> {
         MaterialPageRoute(
           builder: (_) => StokScreen(
             pengguna: widget.pengguna,
-            initialTab: 'stok',
+            initialTab: 'menipis',
           ),
         ),
       );

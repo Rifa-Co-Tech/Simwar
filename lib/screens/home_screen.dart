@@ -103,7 +103,7 @@ class _HomeScreenState extends State<HomeScreen> {
         _stokInitialTab = 'kedaluwarsa';
         _currentNavIndex = 2;
       } else if (route == 'stok') {
-        _stokInitialTab = 'stok';
+        _stokInitialTab = 'menipis';
         _currentNavIndex = 2;
       } else if (route == 'laporan') {
         _currentNavIndex = _isPemilik ? 4 : 3;

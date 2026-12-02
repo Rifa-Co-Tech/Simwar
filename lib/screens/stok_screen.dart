@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../models/barang_model.dart';
 import '../models/pengguna_model.dart';
+import '../services/cloud_sync_service.dart';
 import '../widgets/produk_image_widget.dart';
+import 'barang_masuk_screen.dart';
+import 'catat_barang_masuk_screen.dart';
 import 'kelola_barang_screen.dart';
 
 /// SIMWAR — Modul Stok: Stok Menipis & Kedaluwarsa (Pemilik & Penjaga)
@@ -38,18 +41,36 @@ class _StokScreenState extends State<StokScreen> {
   late String _activeMainTab; // 'menipis' | 'kedaluwarsa'
   String _subFilter = 'Semua';
 
+  bool get _isPemilik =>
+      (widget.pengguna?.peran.toLowerCase() ?? 'pemilik') == 'pemilik';
+
+  String _normalizeTab(String tab) =>
+      tab.toLowerCase() == 'kedaluwarsa' ? 'kedaluwarsa' : 'menipis';
+
   @override
   void initState() {
     super.initState();
-    _activeMainTab = widget.initialTab;
+    _activeMainTab = _normalizeTab(widget.initialTab);
+    CloudSyncService.instance.dataVersion.addListener(_onCloudSync);
+  }
+
+  @override
+  void dispose() {
+    CloudSyncService.instance.dataVersion.removeListener(_onCloudSync);
+    super.dispose();
+  }
+
+  void _onCloudSync() {
+    if (mounted) setState(() {});
   }
 
   @override
   void didUpdateWidget(covariant StokScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.initialTab != widget.initialTab) {
+    final nextTab = _normalizeTab(widget.initialTab);
+    if (_normalizeTab(oldWidget.initialTab) != nextTab) {
       setState(() {
-        _activeMainTab = widget.initialTab;
+        _activeMainTab = nextTab;
         _subFilter = 'Semua';
       });
     }
@@ -134,12 +155,16 @@ class _StokScreenState extends State<StokScreen> {
                           Navigator.push(
                             context,
                             MaterialPageRoute(
-                              builder: (_) => KelolaBarangScreen(pengguna: widget.pengguna),
+                              builder: (_) => _isPemilik
+                                  ? KelolaBarangScreen(pengguna: widget.pengguna)
+                                  : BarangMasukScreen(pengguna: widget.pengguna),
                             ),
-                          ).then((_) => setState(() {}));
+                          ).then((_) {
+                            if (mounted) setState(() {});
+                          });
                         },
                         child: Text(
-                          'Kelola semua barang',
+                          _isPemilik ? 'Kelola semua barang' : 'Barang masuk',
                           style: GoogleFonts.inter(
                             fontSize: 13,
                             fontWeight: FontWeight.w600,
@@ -328,7 +353,9 @@ class _StokScreenState extends State<StokScreen> {
                               Navigator.push(
                                 context,
                                 MaterialPageRoute(
-                                  builder: (_) => KelolaBarangScreen(pengguna: widget.pengguna),
+                                  builder: (_) => _isPemilik
+                                      ? KelolaBarangScreen(pengguna: widget.pengguna)
+                                      : CatatBarangMasukScreen(pengguna: widget.pengguna),
                                 ),
                               ).then((_) {
                                 if (mounted) setState(() {});
