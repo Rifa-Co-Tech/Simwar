@@ -27,7 +27,7 @@ class ItemBelanja {
     required this.jumlah,
     this.satuan = 'pcs',
     required this.estimasiHarga,
-    this.tokoTujuan = 'Grosir Berkah',
+    this.tokoTujuan = 'Toko Grosir',
     this.isSudahDibeli = false,
     this.alasan = 'Stok Menipis',
   });
@@ -56,7 +56,7 @@ class ItemBelanja {
       jumlah: (map['jumlah'] as num?)?.toInt() ?? 1,
       satuan: (map['satuan'] ?? 'pcs').toString(),
       estimasiHarga: (map['estimasi_harga'] as num?)?.toInt() ?? 0,
-      tokoTujuan: (map['toko_tujuan'] ?? 'Grosir Berkah').toString(),
+      tokoTujuan: (map['toko_tujuan'] ?? 'Toko Grosir').toString(),
       isSudahDibeli: map['is_sudah_dibeli'] == true,
       alasan: (map['alasan'] ?? 'Manual').toString(),
     );
@@ -241,7 +241,7 @@ class RencanaBelanjaStore {
           jumlah: b.batasMin > 0 ? b.batasMin * 2 : 10,
           satuan: b.satuan,
           estimasiHarga: b.hargaBeli,
-          tokoTujuan: b.namaPemasok ?? 'Grosir Berkah',
+          tokoTujuan: b.namaPemasok ?? 'Toko Grosir',
           isSudahDibeli: false,
           alasan: b.isKritis ? 'Stok Kritis' : 'Stok Menipis',
         );

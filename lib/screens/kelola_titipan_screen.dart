@@ -763,7 +763,7 @@ class _KelolaTitipanScreenState extends State<KelolaTitipanScreen> {
                   controller: namaPenitipCtrl,
                   decoration: InputDecoration(
                     labelText: 'Nama Mitra Penitip',
-                    hintText: 'Misal: Bu Siti (Kue Basah)',
+                    hintText: 'Contoh: Nama penitip / jenis barang',
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                     contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
                   ),

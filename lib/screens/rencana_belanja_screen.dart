@@ -34,9 +34,9 @@ class _RencanaBelanjaScreenState extends State<RencanaBelanjaScreen> {
 
   final List<String> _tokoList = [
     'Semua',
-    'Grosir Berkah',
-    'Pasar Induk',
-    'Distributor Indomarco',
+    'Toko Grosir',
+    'Pasar',
+    'Agen / Pemasok',
     'Lainnya',
   ];
 
@@ -519,7 +519,7 @@ class _RencanaBelanjaScreenState extends State<RencanaBelanjaScreen> {
     final qtyCtrl = TextEditingController(text: '1');
     final satuanCtrl = TextEditingController(text: 'pcs');
     final estimasiCtrl = TextEditingController();
-    String tokoPilihan = 'Grosir Berkah';
+    String tokoPilihan = 'Toko Grosir';
     String? selectedCatalogId;
 
     showModalBottomSheet(
@@ -657,7 +657,7 @@ class _RencanaBelanjaScreenState extends State<RencanaBelanjaScreen> {
                     const SizedBox(height: 6),
                     Wrap(
                       spacing: 8,
-                      children: ['Grosir Berkah', 'Pasar Induk', 'Distributor Indomarco', 'Lainnya'].map((toko) {
+                      children: ['Toko Grosir', 'Pasar', 'Agen / Pemasok', 'Lainnya'].map((toko) {
                         return ChoiceChip(
                           label: Text(toko, style: const TextStyle(fontSize: 11)),
                           selected: tokoPilihan == toko,

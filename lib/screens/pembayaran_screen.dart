@@ -258,7 +258,13 @@ class _PembayaranScreenState extends State<PembayaranScreen> {
                       // Opsi Tunai
                       Expanded(
                         child: GestureDetector(
-                          onTap: () => setState(() => _metode = 'Tunai'),
+                          onTap: () {
+                            setState(() {
+                              _metode = 'Tunai';
+                              _uangDiterima = _defaultUangPas(widget.totalTagihan);
+                              _uangCtrl.text = _formatNumberOnly(_uangDiterima);
+                            });
+                          },
                           child: _buildMetodeCard(
                             label: 'Tunai',
                             iconPath: 'assets/icons/ikon-cash-24x24-23794F.svg',
@@ -271,7 +277,13 @@ class _PembayaranScreenState extends State<PembayaranScreen> {
                       // Opsi QRIS
                       Expanded(
                         child: GestureDetector(
-                          onTap: () => setState(() => _metode = 'QRIS'),
+                          onTap: () {
+                            setState(() {
+                              _metode = 'QRIS';
+                              _uangDiterima = widget.totalTagihan;
+                              _uangCtrl.text = _formatNumberOnly(widget.totalTagihan);
+                            });
+                          },
                           child: _buildMetodeCard(
                             label: 'QRIS',
                             iconPath: 'assets/icons/ikon-qr-24x24-6E7468.svg',
@@ -283,65 +295,64 @@ class _PembayaranScreenState extends State<PembayaranScreen> {
                   ),
                   const SizedBox(height: 24),
 
-                  // ── 4A. KONTEN PEMBAYARAN TUNAI (Figma 2029:83) ────────
-                  if (_metode == 'Tunai') ...[
-                    Text(
-                      'Uang diterima',
-                      style: GoogleFonts.inter(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: _hijauTua,
-                      ),
+                  // ── 4. Input Nominal & Ringkasan (Sederhana & Seragam untuk Tunai & QRIS) ──
+                  Text(
+                    _metode == 'Tunai' ? 'Uang diterima' : 'Nominal pembayaran (QRIS)',
+                    style: GoogleFonts.inter(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: _hijauTua,
                     ),
-                    const SizedBox(height: 8),
+                  ),
+                  const SizedBox(height: 8),
 
-                    // Input Uang Diterima
-                    Container(
-                      height: 68,
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(color: _hijauAksi, width: 1.5),
-                      ),
-                      child: Row(
-                        children: [
-                          Text(
-                            'Rp ',
+                  Container(
+                    height: 68,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: _hijauAksi, width: 1.5),
+                    ),
+                    child: Row(
+                      children: [
+                        Text(
+                          'Rp ',
+                          style: GoogleFonts.inter(
+                            fontSize: 26,
+                            fontWeight: FontWeight.w800,
+                            color: _hijauTua,
+                          ),
+                        ),
+                        Expanded(
+                          child: TextField(
+                            controller: _uangCtrl,
+                            readOnly: _metode == 'QRIS',
+                            keyboardType: TextInputType.number,
                             style: GoogleFonts.inter(
                               fontSize: 26,
                               fontWeight: FontWeight.w800,
                               color: _hijauTua,
                             ),
-                          ),
-                          Expanded(
-                            child: TextField(
-                              controller: _uangCtrl,
-                              keyboardType: TextInputType.number,
-                              style: GoogleFonts.inter(
-                                fontSize: 26,
-                                fontWeight: FontWeight.w800,
-                                color: _hijauTua,
-                              ),
-                              decoration: const InputDecoration(
-                                border: InputBorder.none,
-                                isDense: true,
-                              ),
-                              onChanged: (val) {
-                                final clean = val.replaceAll(RegExp(r'[^0-9]'), '');
-                                final numVal = int.tryParse(clean) ?? 0;
-                                setState(() {
-                                  _uangDiterima = numVal;
-                                });
-                              },
+                            decoration: const InputDecoration(
+                              border: InputBorder.none,
+                              isDense: true,
                             ),
+                            onChanged: (val) {
+                              final clean = val.replaceAll(RegExp(r'[^0-9]'), '');
+                              final numVal = int.tryParse(clean) ?? 0;
+                              setState(() {
+                                _uangDiterima = numVal;
+                              });
+                            },
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 10),
+                  ),
 
-                    // Preset Nominal Uang Cepat
+                  if (_metode == 'Tunai') ...[
+                    const SizedBox(height: 10),
                     Wrap(
                       spacing: 8,
                       runSpacing: 8,
@@ -352,131 +363,55 @@ class _PembayaranScreenState extends State<PembayaranScreen> {
                         _buildPresetChip('Rp 100.000', 100000),
                       ],
                     ),
-                    const SizedBox(height: 16),
-
-                    // Kartu Kembalian (Figma 342x76)
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 18, vertical: 14),
-                      decoration: BoxDecoration(
-                        color: _hijauMuda,
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Kembalian',
-                                style: GoogleFonts.inter(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w500,
-                                  color: _hijauAksi,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                _formatRupiah(_kembalian),
-                                style: GoogleFonts.inter(
-                                  fontSize: 26,
-                                  fontWeight: FontWeight.w800,
-                                  color: _hijauAksi,
-                                ),
-                              ),
-                            ],
-                          ),
-                          SvgPicture.asset(
-                            'assets/icons/ikon-cash-28x28-23794F.svg',
-                            width: 28,
-                            height: 28,
-                          ),
-                        ],
-                      ),
-                    ),
                   ],
+                  const SizedBox(height: 16),
 
-                  // ── 4B. KONTEN PEMBAYARAN QRIS (Figma 2052:3) ──────────
-                  if (_metode == 'QRIS') ...[
-                    Text(
-                      'Status pembayaran',
-                      style: GoogleFonts.inter(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: _hijauTua,
-                      ),
+                  // Kartu Ringkasan Kembalian / Status Pembayaran
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 18, vertical: 14),
+                    decoration: BoxDecoration(
+                      color: _hijauMuda,
+                      borderRadius: BorderRadius.circular(18),
                     ),
-                    const SizedBox(height: 8),
-
-                    // Box Menunggu Pembayaran
-                    Container(
-                      height: 68,
-                      padding: const EdgeInsets.symmetric(horizontal: 18),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(color: _hijauAksi, width: 1.5),
-                      ),
-                      child: Row(
-                        children: [
-                          const SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2.5,
-                              color: _hijauAksi,
-                            ),
-                          ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Text(
-                              'Menunggu konfirmasi QRIS…',
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _metode == 'Tunai' ? 'Kembalian' : 'Pembayaran pas (QRIS)',
                               style: GoogleFonts.inter(
-                                fontSize: 18,
-                                fontWeight: FontWeight.w800,
-                                color: _hijauTua,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                                color: _hijauAksi,
                               ),
                             ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-
-                    // Info Card QRIS
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: _hijauMuda,
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Pembayaran QRIS',
-                            style: GoogleFonts.inter(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: _hijauAksi,
+                            const SizedBox(height: 2),
+                            Text(
+                              _metode == 'Tunai'
+                                  ? _formatRupiah(_kembalian)
+                                  : _formatRupiah(widget.totalTagihan),
+                              style: GoogleFonts.inter(
+                                fontSize: 26,
+                                fontWeight: FontWeight.w800,
+                                color: _hijauAksi,
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Minta pembeli scan QRIS warung dengan HP mereka, lalu pastikan uang sudah masuk sebelum menekan konfirmasi pembayaran di bawah.',
-                            style: GoogleFonts.inter(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w500,
-                              color: _hijauAksi,
-                              height: 1.35,
-                            ),
-                          ),
-                        ],
-                      ),
+                          ],
+                        ),
+                        SvgPicture.asset(
+                          _metode == 'Tunai'
+                              ? 'assets/icons/ikon-cash-28x28-23794F.svg'
+                              : 'assets/icons/ikon-qr-20x20-23794F.svg',
+                          width: 28,
+                          height: 28,
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
 
                   const SizedBox(height: 32),
 
@@ -494,9 +429,7 @@ class _PembayaranScreenState extends State<PembayaranScreen> {
                         ),
                       ),
                       child: Text(
-                        _metode == 'QRIS'
-                            ? 'Konfirmasi QRIS Diterima'
-                            : 'Selesaikan pembayaran',
+                        'Selesaikan pembayaran',
                         style: GoogleFonts.inter(
                           fontSize: 16,
                           fontWeight: FontWeight.w700,

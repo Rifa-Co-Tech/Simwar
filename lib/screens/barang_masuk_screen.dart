@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../models/barang_masuk_model.dart';
 import '../models/pengguna_model.dart';
+import '../services/cloud_sync_service.dart';
 import '../utils/formatters.dart';
 import 'catat_barang_masuk_screen.dart';
 
@@ -30,9 +31,20 @@ class _BarangMasukScreenState extends State<BarangMasukScreen> {
   final TextEditingController _searchCtrl = TextEditingController();
 
   @override
+  void initState() {
+    super.initState();
+    CloudSyncService.instance.dataVersion.addListener(_onCloudSync);
+  }
+
+  @override
   void dispose() {
+    CloudSyncService.instance.dataVersion.removeListener(_onCloudSync);
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  void _onCloudSync() {
+    if (mounted) setState(() {});
   }
 
   List<BarangMasukModel> get _filteredList {
@@ -102,15 +114,6 @@ class _BarangMasukScreenState extends State<BarangMasukScreen> {
                     value: '${store.titipanAktifCount} Mitra',
                     color: const Color(0xFFD97706),
                     icon: Icons.handshake_outlined,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _buildMetricCard(
-                    title: 'Faktur Tempo',
-                    value: '${store.fakturTempoCount} Belum Lunas',
-                    color: _merahAksen,
-                    icon: Icons.pending_actions_outlined,
                   ),
                 ),
               ],
@@ -444,7 +447,7 @@ class _BarangMasukScreenState extends State<BarangMasukScreen> {
                   ],
                 ),
 
-                // Tombol Aksi Spesifik
+                // Tombol Aksi Spesifik (khusus Titipan Warga yang belum disetor)
                 if (item.isTitipan && !item.sudahDisetorKePenitip) ...[
                   ElevatedButton.icon(
                     onPressed: () => _showRekapKonsinyasiDialog(item),
@@ -454,27 +457,6 @@ class _BarangMasukScreenState extends State<BarangMasukScreen> {
                       backgroundColor: const Color(0xFFD97706),
                       foregroundColor: Colors.white,
                       elevation: 0,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    ),
-                  ),
-                ] else if (item.statusBayar == StatusBayarPasokan.tempo) ...[
-                  OutlinedButton.icon(
-                    onPressed: () {
-                      setState(() {
-                        BarangMasukStore.instance.tandaiFakturLunas(item.id);
-                      });
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text('Faktur ${item.namaPemasok} ditandai Lunas!'),
-                          backgroundColor: _hijauAksi,
-                        ),
-                      );
-                    },
-                    icon: const Icon(Icons.check, size: 16, color: _hijauAksi),
-                    label: const Text('Tandai Lunas', style: TextStyle(fontSize: 12, color: _hijauAksi)),
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: _hijauAksi),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                     ),
@@ -489,61 +471,39 @@ class _BarangMasukScreenState extends State<BarangMasukScreen> {
   }
 
   Widget _buildStatusBayarBadge(BarangMasukModel item) {
-    if (item.statusBayar == StatusBayarPasokan.lunas) {
+    if (item.isTitipan) {
+      final sudahSetor = item.sudahDisetorKePenitip;
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
         decoration: BoxDecoration(
-          color: _hijauMuda,
+          color: sudahSetor ? _hijauMuda : const Color(0xFFFEF3C7),
           borderRadius: BorderRadius.circular(6),
         ),
         child: Text(
-          'Lunas',
+          sudahSetor ? 'Sudah Disetor' : 'Titipan Aktif',
           style: GoogleFonts.inter(
             fontSize: 11,
             fontWeight: FontWeight.w700,
-            color: _hijauAksi,
-          ),
-        ),
-      );
-    } else if (item.statusBayar == StatusBayarPasokan.tempo) {
-      return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration: BoxDecoration(
-          color: const Color(0xFFFDE8E8),
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Row(
-          children: [
-            const Icon(Icons.access_time, size: 12, color: _merahAksen),
-            const SizedBox(width: 4),
-            Text(
-              'Tempo: ${item.jatuhTempo != null ? SimwarFormatter.tanggal(item.jatuhTempo!) : "7 hari"}',
-              style: GoogleFonts.inter(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: _merahAksen,
-              ),
-            ),
-          ],
-        ),
-      );
-    } else {
-      return Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-        decoration: BoxDecoration(
-          color: const Color(0xFFFEF3C7),
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Text(
-          'Konsinyasi Aktif',
-          style: GoogleFonts.inter(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            color: const Color(0xFFB45309),
+            color: sudahSetor ? _hijauAksi : const Color(0xFFB45309),
           ),
         ),
       );
     }
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: _hijauMuda,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        'Tercatat',
+        style: GoogleFonts.inter(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: _hijauAksi,
+        ),
+      ),
+    );
   }
 
   void _showRekapKonsinyasiDialog(BarangMasukModel item) {

@@ -24,7 +24,6 @@ class _CatatBarangMasukScreenState extends State<CatatBarangMasukScreen> {
   static const Color _abuTeks = Color(0xFF6E7468);
   static const Color _borderGaris = Color(0xFFE4DCC3);
   static const Color _borderInput = Color(0xFFCFC7AA);
-  static const Color _kuningAksen = Color(0xFFF8B62B);
   static const Color _merahAksen = Color(0xFFC8401E);
 
   JenisBarangMasuk _jenisDipilih = JenisBarangMasuk.distributor;
@@ -32,26 +31,8 @@ class _CatatBarangMasukScreenState extends State<CatatBarangMasukScreen> {
   final TextEditingController _noFakturCtrl = TextEditingController();
   final TextEditingController _catatanCtrl = TextEditingController();
 
-  StatusBayarPasokan _statusBayar = StatusBayarPasokan.lunas;
-  DateTime _tglJatuhTempo = DateTime.now().add(const Duration(days: 7));
-
   final List<BarangMasukItem> _items = [];
   bool _isSubmitting = false;
-
-  // Pemasok umum untuk shortcut klik cepat
-  final List<String> _distributorCepat = [
-    'PT Indomarco Adi Prima',
-    'Grosir Berkah Utama',
-    'PT Mayora Indah',
-    'Danone Aqua Tirta',
-  ];
-
-  final List<String> _penitipCepat = [
-    'Bu Siti (Kue & Gorengan)',
-    'Bu Tejo (Peyek & Kerupuk)',
-    'Pak Joko (Roti & Jajanan)',
-    'Mbak Dewi (Donat Kentang)',
-  ];
 
   @override
   void dispose() {
@@ -117,8 +98,8 @@ class _CatatBarangMasukScreenState extends State<CatatBarangMasukScreen> {
                     style: GoogleFonts.inter(color: _hijauTua),
                     decoration: InputDecoration(
                       hintText: _jenisDipilih == JenisBarangMasuk.distributor
-                          ? 'Cth: PT Indomarco, Grosir Berkah'
-                          : 'Cth: Bu Siti (Pastel & Risol)',
+                          ? 'Contoh: Agen Sembako / Toko Grosir'
+                          : 'Contoh: Nama penitip barang',
                       hintStyle: GoogleFonts.inter(color: _abuTeks.withValues(alpha: 0.6)),
                       filled: true,
                       fillColor: Colors.white,
@@ -136,36 +117,6 @@ class _CatatBarangMasukScreenState extends State<CatatBarangMasukScreen> {
                         borderSide: const BorderSide(color: _hijauAksi, width: 2),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 10),
-
-                  // Chip rekomendasi cepat
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: (_jenisDipilih == JenisBarangMasuk.distributor
-                            ? _distributorCepat
-                            : _penitipCepat)
-                        .map((nama) {
-                      return ActionChip(
-                        label: Text(
-                          nama,
-                          style: GoogleFonts.inter(
-                            fontSize: 11,
-                            color: _hijauTua,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                        backgroundColor: _hijauMuda,
-                        side: BorderSide.none,
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                        onPressed: () {
-                          setState(() {
-                            _pemasokCtrl.text = nama;
-                          });
-                        },
-                      );
-                    }).toList(),
                   ),
                   const SizedBox(height: 14),
 
@@ -341,111 +292,34 @@ class _CatatBarangMasukScreenState extends State<CatatBarangMasukScreen> {
             ),
             const SizedBox(height: 20),
 
-            // 4. Status Pembayaran Pasokan
-            _buildCardWrapper(
-              title: 'Status Pembayaran',
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (_jenisDipilih == JenisBarangMasuk.distributor) ...[
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _buildPilihanStatus(
-                            label: 'Lunas (Tunai/Transfer)',
-                            isSelected: _statusBayar == StatusBayarPasokan.lunas,
-                            onTap: () => setState(() => _statusBayar = StatusBayarPasokan.lunas),
-                          ),
+            // 4. Info Sistem Konsinyasi (hanya jika Titipan Warga)
+            if (_jenisDipilih == JenisBarangMasuk.titipan) ...[
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: _hijauMuda,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: _borderGaris),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.handshake_outlined, color: _hijauAksi, size: 24),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        'Sistem Titipan: Pembayaran disetor ke penitip sesuai jumlah barang yang laku terjual.',
+                        style: GoogleFonts.inter(
+                          fontSize: 12,
+                          color: _hijauTua,
+                          height: 1.35,
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: _buildPilihanStatus(
-                            label: 'Tempo (Hutang Dagang)',
-                            isSelected: _statusBayar == StatusBayarPasokan.tempo,
-                            onTap: () => setState(() => _statusBayar = StatusBayarPasokan.tempo),
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (_statusBayar == StatusBayarPasokan.tempo) ...[
-                      const SizedBox(height: 12),
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFFDF6EA),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: _kuningAksen.withValues(alpha: 0.5)),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Jatuh Tempo Pembayaran:',
-                                  style: GoogleFonts.inter(fontSize: 11, color: _abuTeks),
-                                ),
-                                Text(
-                                  SimwarFormatter.tanggal(_tglJatuhTempo),
-                                  style: GoogleFonts.inter(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.bold,
-                                    color: _hijauTua,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            TextButton(
-                              onPressed: _pilihTanggalJatuhTempo,
-                              child: const Text('Ubah Tanggal', style: TextStyle(color: _hijauAksi)),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ] else ...[
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: _hijauMuda,
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: _borderGaris),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.handshake_outlined, color: _hijauAksi, size: 28),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Sistem Konsinyasi (Bagi Hasil)',
-                                  style: GoogleFonts.inter(
-                                    fontWeight: FontWeight.bold,
-                                    color: _hijauTua,
-                                    fontSize: 13,
-                                  ),
-                                ),
-                                Text(
-                                  'Pembayaran disetor ke penitip saat sore hari sesuai jumlah yang laku terjual.',
-                                  style: GoogleFonts.inter(
-                                    fontSize: 11,
-                                    color: _abuTeks,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
                       ),
                     ),
                   ],
-                ],
+                ),
               ),
-            ),
-            const SizedBox(height: 20),
+              const SizedBox(height: 20),
+            ],
 
             // 5. Catatan Tambahan
             _buildCardWrapper(
@@ -556,7 +430,6 @@ class _CatatBarangMasukScreenState extends State<CatatBarangMasukScreen> {
               onTap: () {
                 setState(() {
                   _jenisDipilih = JenisBarangMasuk.distributor;
-                  _statusBayar = StatusBayarPasokan.lunas;
                 });
               },
               child: Container(
@@ -567,7 +440,7 @@ class _CatatBarangMasukScreenState extends State<CatatBarangMasukScreen> {
                 ),
                 child: Center(
                   child: Text(
-                    'Pasokan Distributor',
+                    'Pasokan Pemasok',
                     style: GoogleFonts.inter(
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
@@ -583,7 +456,6 @@ class _CatatBarangMasukScreenState extends State<CatatBarangMasukScreen> {
               onTap: () {
                 setState(() {
                   _jenisDipilih = JenisBarangMasuk.titipan;
-                  _statusBayar = StatusBayarPasokan.konsinyasi;
                 });
               },
               child: Container(
@@ -648,54 +520,6 @@ class _CatatBarangMasukScreenState extends State<CatatBarangMasukScreen> {
         ],
       ),
     );
-  }
-
-  Widget _buildPilihanStatus({required String label, required bool isSelected, required VoidCallback onTap}) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
-        decoration: BoxDecoration(
-          color: isSelected ? _hijauMuda : Colors.white,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: isSelected ? _hijauAksi : _borderInput,
-            width: isSelected ? 2 : 1,
-          ),
-        ),
-        child: Center(
-          child: Text(
-            label,
-            textAlign: TextAlign.center,
-            style: GoogleFonts.inter(
-              fontSize: 12,
-              fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-              color: isSelected ? _hijauTua : _abuTeks,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _pilihTanggalJatuhTempo() async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _tglJatuhTempo,
-      firstDate: DateTime.now(),
-      lastDate: DateTime.now().add(const Duration(days: 90)),
-      builder: (context, child) {
-        return Theme(
-          data: ThemeData.light().copyWith(
-            colorScheme: const ColorScheme.light(primary: _hijauAksi),
-          ),
-          child: child!,
-        );
-      },
-    );
-    if (picked != null) {
-      setState(() => _tglJatuhTempo = picked);
-    }
   }
 
   void _showTambahBarangDialog() {
@@ -931,8 +755,10 @@ class _CatatBarangMasukScreenState extends State<CatatBarangMasukScreen> {
       noFaktur: _noFakturCtrl.text.trim().isEmpty ? null : _noFakturCtrl.text.trim(),
       items: List.from(_items),
       totalNilai: _grandTotal,
-      statusBayar: _statusBayar,
-      jatuhTempo: _statusBayar == StatusBayarPasokan.tempo ? _tglJatuhTempo : null,
+      statusBayar: _jenisDipilih == JenisBarangMasuk.titipan
+          ? StatusBayarPasokan.konsinyasi
+          : StatusBayarPasokan.lunas,
+      jatuhTempo: null,
       catatan: _catatanCtrl.text.trim().isEmpty ? null : _catatanCtrl.text.trim(),
       dicatatOleh: widget.pengguna?.nama ?? 'Pemilik',
     );
