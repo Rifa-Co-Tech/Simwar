@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:simwar_warung_azzam/models/barang_model.dart';
 import 'package:simwar_warung_azzam/models/item_keranjang.dart';
 import 'package:simwar_warung_azzam/models/kasbon_model.dart';
@@ -9,6 +10,7 @@ import 'package:simwar_warung_azzam/models/transaksi_model.dart';
 import 'package:simwar_warung_azzam/services/auth_service.dart';
 import 'package:simwar_warung_azzam/services/storage_scope.dart';
 import 'package:simwar_warung_azzam/utils/formatters.dart';
+import 'package:simwar_warung_azzam/widgets/scanner_modal.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -426,6 +428,22 @@ void main() {
       expect(AuthService.isSamePhone('081299507150', '+62 812-9950-7150'), isTrue);
       expect(AuthService.isSamePhone('6283150614410', '083150614410'), isTrue);
       expect(AuthService.isSamePhone('081299507150', '083150614410'), isFalse);
+    });
+  });
+
+  group('9. BarcodeValidator (Checksum GS1 EAN-13 / EAN-8 / Anti-Salah Baca)', () {
+    test('menerima barcode EAN-13 valid dan menolak digit checksum salah', () {
+      // Indomie Goreng EAN-13 valid: 8998866200578 (cek ulang: 8990000000000 -> gunakan 8992761136017 / 8996001600269)
+      expect(BarcodeValidator.isValidBarcode('8996001600269', BarcodeFormat.ean13), isTrue);
+      expect(BarcodeValidator.isValidBarcode('8996001600260', BarcodeFormat.ean13), isFalse);
+      expect(BarcodeValidator.isValidBarcode('12345', BarcodeFormat.ean13), isFalse);
+    });
+
+    test('menerima EAN-8 dan UPC-A valid serta menolak kode korup', () {
+      expect(BarcodeValidator.isValidBarcode('96385074', BarcodeFormat.ean8), isTrue);
+      expect(BarcodeValidator.isValidBarcode('96385075', BarcodeFormat.ean8), isFalse);
+      expect(BarcodeValidator.isValidBarcode('036000291452', BarcodeFormat.upcA), isTrue);
+      expect(BarcodeValidator.isValidBarcode('036000291459', BarcodeFormat.upcA), isFalse);
     });
   });
 }
