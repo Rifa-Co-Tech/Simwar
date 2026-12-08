@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../models/barang_model.dart';
 import '../models/item_keranjang.dart';
 import '../models/pengguna_model.dart';
+import '../services/cloud_sync_service.dart';
 import '../utils/formatters.dart';
 import '../widgets/produk_image_widget.dart';
 import '../widgets/scanner_modal.dart';
@@ -40,6 +41,22 @@ class _KasirScreenState extends State<KasirScreen> {
 
   // Keranjang Belanja Kasir (Mulai Bersih untuk APK Baru)
   final List<ItemKeranjang> _keranjang = [];
+
+  @override
+  void initState() {
+    super.initState();
+    CloudSyncService.instance.dataVersion.addListener(_onCloudSync);
+  }
+
+  @override
+  void dispose() {
+    CloudSyncService.instance.dataVersion.removeListener(_onCloudSync);
+    super.dispose();
+  }
+
+  void _onCloudSync() {
+    if (mounted) setState(() {});
+  }
 
   // Katalog Barang Warung dinamis dari BarangStore (termasuk barang baru & titipan)
   List<ItemKeranjang> get _katalogBarang {

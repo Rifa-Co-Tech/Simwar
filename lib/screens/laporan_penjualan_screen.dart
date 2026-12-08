@@ -4,6 +4,7 @@ import '../models/analisis_laba_model.dart';
 import '../models/barang_masuk_model.dart';
 import '../models/pengaturan_warung_model.dart';
 import '../models/pengguna_model.dart';
+import '../services/cloud_sync_service.dart';
 import '../services/excel_export_service.dart';
 import '../utils/formatters.dart';
 import 'kelola_titipan_screen.dart';
@@ -40,6 +41,22 @@ class _LaporanPenjualanScreenState extends State<LaporanPenjualanScreen> {
   static const Color _merahAksen = Color(0xFFC8401E);
 
   String _periodeDipilih = '7 Hari'; // 'Hari Ini' | '7 Hari' | 'Bulan Ini' | 'Semua'
+
+  @override
+  void initState() {
+    super.initState();
+    CloudSyncService.instance.dataVersion.addListener(_onCloudSync);
+  }
+
+  @override
+  void dispose() {
+    CloudSyncService.instance.dataVersion.removeListener(_onCloudSync);
+    super.dispose();
+  }
+
+  void _onCloudSync() {
+    if (mounted) setState(() {});
+  }
 
   int get totalOmset => LaporanService.instance.getOmsetByPeriode(_periodeDipilih);
   int get totalLaba => LaporanService.instance.getLabaByPeriode(_periodeDipilih);

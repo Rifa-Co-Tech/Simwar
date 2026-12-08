@@ -6,6 +6,7 @@ import 'package:simwar_warung_azzam/models/kasbon_model.dart';
 import 'package:simwar_warung_azzam/models/laporan_model.dart';
 import 'package:simwar_warung_azzam/models/notifikasi_model.dart';
 import 'package:simwar_warung_azzam/models/transaksi_model.dart';
+import 'package:simwar_warung_azzam/services/auth_service.dart';
 import 'package:simwar_warung_azzam/services/storage_scope.dart';
 import 'package:simwar_warung_azzam/utils/formatters.dart';
 
@@ -410,6 +411,21 @@ void main() {
         NotifikasiStore.instance.semua.where((n) => n.id == 'stok_item_b2'),
         isEmpty,
       );
+    });
+  });
+
+  group('8. AuthService (Normalisasi Variasi Nomor HP Multi-HP)', () {
+    test('phoneVariants menghasilkan format 08, 628, dan +628 yang setara', () {
+      final variants = AuthService.phoneVariants('0812-9950-7150');
+      expect(variants, contains('081299507150'));
+      expect(variants, contains('6281299507150'));
+      expect(variants, contains('+6281299507150'));
+    });
+
+    test('isSamePhone mencocokkan awalan 08, +628, 628, dan spasi/strip secara akurat', () {
+      expect(AuthService.isSamePhone('081299507150', '+62 812-9950-7150'), isTrue);
+      expect(AuthService.isSamePhone('6283150614410', '083150614410'), isTrue);
+      expect(AuthService.isSamePhone('081299507150', '083150614410'), isFalse);
     });
   });
 }

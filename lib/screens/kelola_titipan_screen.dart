@@ -5,6 +5,7 @@ import '../models/barang_masuk_model.dart';
 import '../models/barang_model.dart';
 import '../models/pengaturan_warung_model.dart';
 import '../models/pengguna_model.dart';
+import '../services/cloud_sync_service.dart';
 import '../utils/formatters.dart';
 
 /// SIMWAR — Modul Khusus: Kelola Titipan Warga (Konsinyasi)
@@ -31,6 +32,22 @@ class _KelolaTitipanScreenState extends State<KelolaTitipanScreen> {
   static const Color _merahAksen = Color(0xFFC8401E);
 
   String _tabDipilih = 'Aktif'; // 'Aktif', 'Mitra', 'Selesai'
+
+  @override
+  void initState() {
+    super.initState();
+    CloudSyncService.instance.dataVersion.addListener(_onCloudSync);
+  }
+
+  @override
+  void dispose() {
+    CloudSyncService.instance.dataVersion.removeListener(_onCloudSync);
+    super.dispose();
+  }
+
+  void _onCloudSync() {
+    if (mounted) setState(() {});
+  }
 
   @override
   Widget build(BuildContext context) {

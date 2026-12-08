@@ -5,6 +5,7 @@ import '../models/barang_model.dart';
 import '../models/pengaturan_warung_model.dart';
 import '../models/pengguna_model.dart';
 import '../models/rencana_belanja_model.dart';
+import '../services/cloud_sync_service.dart';
 import '../utils/formatters.dart';
 
 /// SIMWAR — Rencana Belanja Warung (Restock Planner & Smart Shopping List)
@@ -31,6 +32,22 @@ class _RencanaBelanjaScreenState extends State<RencanaBelanjaScreen> {
 
   String _tabStatus = 'Semua'; // 'Semua' | 'Perlu Dibeli' | 'Sudah Dibeli'
   String _tokoDipilih = 'Semua';
+
+  @override
+  void initState() {
+    super.initState();
+    CloudSyncService.instance.dataVersion.addListener(_onCloudSync);
+  }
+
+  @override
+  void dispose() {
+    CloudSyncService.instance.dataVersion.removeListener(_onCloudSync);
+    super.dispose();
+  }
+
+  void _onCloudSync() {
+    if (mounted) setState(() {});
+  }
 
   final List<String> _tokoList = [
     'Semua',

@@ -42,7 +42,14 @@ class TransaksiBerhasilScreen extends StatelessWidget {
     final now = DateTime.now();
     final tglStr = SimwarFormatter.tanggal(now);
 
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          Navigator.pop(context, true);
+        }
+      },
+      child: Scaffold(
       backgroundColor: _bgLayar,
       body: SafeArea(
         child: SingleChildScrollView(
@@ -325,6 +332,7 @@ class TransaksiBerhasilScreen extends StatelessWidget {
           ),
         ),
       ),
+    ),
     );
   }
 }

@@ -64,6 +64,16 @@ class _BayarKasbonScreenState extends State<BayarKasbonScreen> {
 
   void _konfirmasiPembayaran() {
     if (_isSubmitting) return;
+    final int utangSaatIni = widget.pelanggan.totalUtang;
+    if (utangSaatIni <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Kasbon pelanggan ini sudah lunas'),
+          backgroundColor: Color(0xFF23794F),
+        ),
+      );
+      return;
+    }
     if (_nominalBayar <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -73,11 +83,26 @@ class _BayarKasbonScreenState extends State<BayarKasbonScreen> {
       );
       return;
     }
+    if (_nominalBayar > utangSaatIni) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Nominal melebihi sisa utang (${SimwarFormatter.rupiah(utangSaatIni)}).',
+          ),
+          backgroundColor: const Color(0xFFC8401E),
+        ),
+      );
+      return;
+    }
 
     setState(() => _isSubmitting = true);
 
+    final int nominalDibayar = _nominalBayar;
+    final int sisaSetelahBayar =
+        (utangSaatIni - nominalDibayar).clamp(0, utangSaatIni);
+
     // 1. Potong kasbon di KasbonStore
-    KasbonStore.instance.bayarKasbon(widget.pelanggan.id, _nominalBayar, _metode);
+    KasbonStore.instance.bayarKasbon(widget.pelanggan.id, nominalDibayar, _metode);
 
     // 2. Catat ke Riwayat Transaksi Warung dengan status 'Pelunasan'
     // agar tidak dihitung ganda sebagai omset penjualan baru.
@@ -91,7 +116,7 @@ class _BayarKasbonScreenState extends State<BayarKasbonScreen> {
       metode: _metode,
       status: 'Pelunasan',
       namaPelanggan: widget.pelanggan.nama,
-      total: _nominalBayar,
+      total: nominalDibayar,
     );
     TransaksiStore.instance.tambahTransaksi(trx);
 
@@ -112,9 +137,9 @@ class _BayarKasbonScreenState extends State<BayarKasbonScreen> {
           children: [
             Text('Pelanggan: ${widget.pelanggan.nama}', style: GoogleFonts.inter(fontWeight: FontWeight.w600)),
             const SizedBox(height: 6),
-            Text('Nominal Dibayar: ${SimwarFormatter.rupiah(_nominalBayar)}', style: GoogleFonts.inter(color: _hijauAksi, fontWeight: FontWeight.bold)),
+            Text('Nominal Dibayar: ${SimwarFormatter.rupiah(nominalDibayar)}', style: GoogleFonts.inter(color: _hijauAksi, fontWeight: FontWeight.bold)),
             const SizedBox(height: 6),
-            Text('Sisa Utang: ${SimwarFormatter.rupiah(_sisaUtangSetelahBayar)}', style: GoogleFonts.inter(color: _abuTeks)),
+            Text('Sisa Utang: ${SimwarFormatter.rupiah(sisaSetelahBayar)}', style: GoogleFonts.inter(color: _abuTeks)),
           ],
         ),
         actions: [

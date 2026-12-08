@@ -167,15 +167,20 @@ class AuthService {
 
       final idx = list.indexWhere(
         (m) =>
-            normalizePhone((m['nomor_hp'] ?? '').toString()) == cleanHp &&
+            isSamePhone((m['nomor_hp'] ?? '').toString(), cleanHp) &&
             (m['peran'] ?? '').toString().toLowerCase() ==
                 user.peran.toLowerCase(),
       );
 
+      final existingPwd =
+          idx != -1 ? (list[idx]['password'] ?? '').toString() : '';
+      final effectivePwd =
+          password.trim().isNotEmpty ? password.trim() : existingPwd;
+
       final entry = {
         ...user.toMap(),
         'nomor_hp': cleanHp,
-        'password': password,
+        'password': effectivePwd,
       };
 
       if (idx != -1) {
@@ -348,7 +353,41 @@ class AuthService {
         'owner_phone': (dbRow['owner_phone'] ?? effectiveOwner).toString(),
       });
     } catch (e) {
-      debugPrint('Gagal registrasi ke Supabase (simpan lokal): $e');
+      debugPrint('Gagal registrasi ke Supabase SDK, coba HTTP REST langsung: $e');
+      try {
+        final payload = {
+          'nomor_hp': cleanHp,
+          'nama': nama.trim(),
+          'password': password.trim(),
+          'peran': roleTitle,
+          'status_aktif': true,
+          'owner_phone': effectiveOwner,
+          'nama_warung': effectiveWarung,
+        };
+        final res = await http.post(
+          Uri.parse('$_supabaseUrl/rest/v1/pengguna'),
+          headers: const {
+            'apikey': _supabaseAnonKey,
+            'Authorization': 'Bearer $_supabaseAnonKey',
+            'Content-Type': 'application/json',
+            'Prefer': 'return=representation',
+          },
+          body: jsonEncode(payload),
+        ).timeout(const Duration(seconds: 10));
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+          final decoded = jsonDecode(res.body);
+          if (decoded is List && decoded.isNotEmpty && decoded.first is Map) {
+            final dbRow = Map<String, dynamic>.from(decoded.first as Map);
+            pengguna = PenggunaModel.fromMap({
+              ...dbRow,
+              'nama_warung': (dbRow['nama_warung'] ?? effectiveWarung).toString(),
+              'owner_phone': (dbRow['owner_phone'] ?? effectiveOwner).toString(),
+            });
+          }
+        }
+      } catch (e2) {
+        debugPrint('Gagal registrasi via HTTP REST (simpan lokal): $e2');
+      }
     }
 
     pengguna ??= PenggunaModel(
@@ -361,7 +400,7 @@ class AuthService {
       ownerPhone: effectiveOwner,
     );
 
-    await saveLocalAccount(user: pengguna, password: password);
+    await saveLocalAccount(user: pengguna, password: password.trim());
     return pengguna;
   }
 
@@ -372,14 +411,15 @@ class AuthService {
   }) async {
     final cleanHp = normalizePhone(user.nomorHp);
     final updatedUser = user.copyWith(nomorHp: cleanHp);
+    final trimmedNewPwd = newPassword?.trim();
 
     try {
       final numId = int.tryParse(user.id);
       final payload = <String, dynamic>{
         'nama': updatedUser.nama,
         'nomor_hp': cleanHp,
-        if (newPassword != null && newPassword.isNotEmpty)
-          'password': newPassword,
+        if (trimmedNewPwd != null && trimmedNewPwd.isNotEmpty)
+          'password': trimmedNewPwd,
       };
       if (numId != null) {
         await _client.from('pengguna').update(payload).eq('id_pengguna', numId);
@@ -396,11 +436,11 @@ class AuthService {
     final idx = list.indexWhere(
       (m) =>
           (m['id'] ?? '').toString() == updatedUser.id ||
-          normalizePhone((m['nomor_hp'] ?? '').toString()) == cleanHp,
+          isSamePhone((m['nomor_hp'] ?? '').toString(), cleanHp),
     );
     final oldPwd = idx != -1 ? (list[idx]['password'] ?? '').toString() : '';
     final pwdToSave =
-        (newPassword != null && newPassword.isNotEmpty) ? newPassword : oldPwd;
+        (trimmedNewPwd != null && trimmedNewPwd.isNotEmpty) ? trimmedNewPwd : oldPwd;
     await saveLocalAccount(user: updatedUser, password: pwdToSave);
     await saveActiveSession(updatedUser);
     return updatedUser;

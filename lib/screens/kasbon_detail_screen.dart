@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../models/kasbon_model.dart';
 import '../models/pengguna_model.dart';
+import '../services/cloud_sync_service.dart';
 import '../utils/formatters.dart';
 import 'bayar_kasbon_screen.dart';
 
@@ -30,8 +31,31 @@ class _KasbonDetailScreenState extends State<KasbonDetailScreen> {
   static const Color _kuningAksen = Color(0xFFF8B62B);
 
   @override
+  void initState() {
+    super.initState();
+    CloudSyncService.instance.dataVersion.addListener(_onCloudSync);
+  }
+
+  @override
+  void dispose() {
+    CloudSyncService.instance.dataVersion.removeListener(_onCloudSync);
+    super.dispose();
+  }
+
+  void _onCloudSync() {
+    if (mounted) setState(() {});
+  }
+
+  PelangganKasbonModel get _pelangganAktif {
+    for (final item in KasbonStore.instance.semua) {
+      if (item.id == widget.pelanggan.id) return item;
+    }
+    return widget.pelanggan;
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final p = widget.pelanggan;
+    final p = _pelangganAktif;
 
     return Scaffold(
       backgroundColor: _bgLayar,

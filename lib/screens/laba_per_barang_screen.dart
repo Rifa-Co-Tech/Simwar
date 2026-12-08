@@ -3,6 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../models/analisis_laba_model.dart';
 import '../models/pengguna_model.dart';
 import '../models/transaksi_model.dart';
+import '../services/cloud_sync_service.dart';
 import '../services/excel_export_service.dart';
 import '../utils/formatters.dart';
 
@@ -40,9 +41,20 @@ class _LabaPerBarangScreenState extends State<LabaPerBarangScreen> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    CloudSyncService.instance.dataVersion.addListener(_onCloudSync);
+  }
+
+  @override
   void dispose() {
+    CloudSyncService.instance.dataVersion.removeListener(_onCloudSync);
     _searchCtrl.dispose();
     super.dispose();
+  }
+
+  void _onCloudSync() {
+    if (mounted) setState(() {});
   }
 
   List<ItemLabaAnalisis> get _sortedList {
