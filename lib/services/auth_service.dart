@@ -6,6 +6,20 @@ import '../models/pengaturan_warung_model.dart';
 import '../models/pengguna_model.dart';
 import 'storage_scope.dart';
 
+class AuthLoginResult {
+  final PenggunaModel? user;
+  final String? errorMessage;
+  final String? suggestedRole;
+
+  const AuthLoginResult({
+    this.user,
+    this.errorMessage,
+    this.suggestedRole,
+  });
+
+  bool get isSuccess => user != null;
+}
+
 class AuthService {
   final _client = Supabase.instance.client;
 
@@ -18,7 +32,40 @@ class AuthService {
   static String get activeScopeKey => StorageScope.activeScope;
 
   static String normalizePhone(String phone) {
-    return phone.replaceAll(RegExp(r'\s+|-'), '').trim();
+    return phone.replaceAll(RegExp(r'\s+|-|\(|\)'), '').trim();
+  }
+
+  /// Menghasilkan variasi format nomor HP Indonesia yang ekuivalen (08..., 628..., +628...)
+  /// agar login dan lupa sandi tetap cocok meski berbeda awalan.
+  static List<String> phoneVariants(String phone) {
+    final clean = normalizePhone(phone);
+    if (clean.isEmpty) return const [];
+    final digits = clean.replaceAll(RegExp(r'[^0-9]'), '');
+    final set = <String>{clean};
+    if (digits.isNotEmpty) {
+      set.add(digits);
+      if (digits.startsWith('0') && digits.length > 1) {
+        final tail = digits.substring(1);
+        set.add('62$tail');
+        set.add('+62$tail');
+      } else if (digits.startsWith('62') && digits.length > 2) {
+        final tail = digits.substring(2);
+        set.add('0$tail');
+        set.add('+$digits');
+      } else if (digits.startsWith('8')) {
+        set.add('0$digits');
+        set.add('62$digits');
+        set.add('+62$digits');
+      }
+    }
+    return set.toList();
+  }
+
+  static bool isSamePhone(String a, String b) {
+    final va = phoneVariants(a);
+    final vb = phoneVariants(b);
+    if (va.isEmpty || vb.isEmpty) return false;
+    return va.any(vb.contains);
   }
 
   static String computeScopeKey(PenggunaModel user) {
@@ -228,15 +275,19 @@ class AuthService {
     PenggunaModel? pengguna;
 
     try {
-      final existing = await _client
+      final variants = phoneVariants(cleanHp);
+      final existingRows = await _client
           .from('pengguna')
           .select()
-          .eq('nomor_hp', cleanHp)
-          .maybeSingle();
+          .inFilter('nomor_hp', variants)
+          .ilike('peran', roleTitle);
+      final Map<String, dynamic>? existing = existingRows.isNotEmpty
+          ? Map<String, dynamic>.from(existingRows.first)
+          : null;
 
       final fullPayload = {
         'nama': nama.trim(),
-        'password': password,
+        'password': password.trim(),
         'peran': roleTitle,
         'status_aktif': true,
         'owner_phone': effectiveOwner,
@@ -244,25 +295,26 @@ class AuthService {
       };
       final legacyPayload = {
         'nama': nama.trim(),
-        'password': password,
+        'password': password.trim(),
         'peran': roleTitle,
         'status_aktif': true,
       };
 
       Map<String, dynamic> dbRow;
       if (existing != null) {
+        final existingId = existing['id_pengguna'];
         try {
           dbRow = await _client
               .from('pengguna')
               .update(fullPayload)
-              .eq('nomor_hp', cleanHp)
+              .eq('id_pengguna', existingId)
               .select()
               .single();
         } catch (_) {
           dbRow = await _client
               .from('pengguna')
               .update(legacyPayload)
-              .eq('nomor_hp', cleanHp)
+              .eq('id_pengguna', existingId)
               .select()
               .single();
         }
@@ -353,43 +405,67 @@ class AuthService {
     required String password,
     required String peran,
   }) async {
-    final cleanHp = normalizePhone(nomorHp);
-    final rawHp = nomorHp.trim();
+    final result = await loginDetailed(
+      nomorHp: nomorHp,
+      password: password,
+      peran: peran,
+    );
+    return result.user;
+  }
 
-    // 1. Cek di Supabase terlebih dahulu
+  /// Login detail dengan diagnosa penyebab gagal (beda format +62/08, salah tab peran, salah sandi, atau offline).
+  Future<AuthLoginResult> loginDetailed({
+    required String nomorHp,
+    required String password,
+    required String peran,
+  }) async {
+    final cleanHp = normalizePhone(nomorHp);
+    final variants = phoneVariants(nomorHp);
+    final targetRole = peran.toLowerCase().trim();
+    final trimmedPwd = password.trim();
+
+    bool passwordMatches(String stored) {
+      return stored == password ||
+          (trimmedPwd.isNotEmpty && stored.trim() == trimmedPwd);
+    }
+
+    final List<Map<String, dynamic>> cloudPhoneRows = [];
+    bool cloudReached = false;
+
+    // 1. Cek di Supabase terlebih dahulu menggunakan seluruh variasi format nomor (08 / 628 / +628)
     try {
-      var response = await _client
+      final rawRows = await _client
           .from('pengguna')
           .select()
-          .eq('nomor_hp', cleanHp)
-          .eq('password', password)
-          .ilike('peran', peran)
-          .eq('status_aktif', true)
-          .maybeSingle();
-
-      if (response == null && cleanHp != rawHp) {
-        response = await _client
-            .from('pengguna')
-            .select()
-            .eq('nomor_hp', rawHp)
-            .eq('password', password)
-            .ilike('peran', peran)
-            .eq('status_aktif', true)
-            .maybeSingle();
+          .inFilter('nomor_hp', variants)
+          .eq('status_aktif', true);
+      cloudReached = true;
+      for (final row in rawRows) {
+        cloudPhoneRows.add(Map<String, dynamic>.from(row));
       }
 
-      if (response != null) {
-        // Prioritaskan owner_phone & nama_warung langsung dari Supabase Cloud (Multi-HP)
-        String savedOwner = (response['owner_phone'] ?? '').toString().trim();
-        String savedWarung = (response['nama_warung'] ?? '').toString().trim();
+      // Cari kecocokan peran + kata sandi
+      Map<String, dynamic>? matchedRow;
+      for (final row in cloudPhoneRows) {
+        final rowPeran = (row['peran'] ?? '').toString().toLowerCase().trim();
+        final rowPwd = (row['password'] ?? '').toString();
+        if (rowPeran == targetRole && passwordMatches(rowPwd)) {
+          matchedRow = row;
+          break;
+        }
+      }
+
+      if (matchedRow != null) {
+        final rowHp = normalizePhone((matchedRow['nomor_hp'] ?? cleanHp).toString());
+        String savedOwner = (matchedRow['owner_phone'] ?? '').toString().trim();
+        String savedWarung = (matchedRow['nama_warung'] ?? '').toString().trim();
 
         final prefs = await SharedPreferences.getInstance();
         final localRows = await _loadLocalAccountsRaw(prefs);
         for (var row in localRows) {
-          final rowHp = normalizePhone((row['nomor_hp'] ?? '').toString());
-          final rowPeran = (row['peran'] ?? '').toString().toLowerCase();
-          if ((rowHp == cleanHp || rowHp == rawHp) &&
-              rowPeran == peran.toLowerCase()) {
+          final lHp = (row['nomor_hp'] ?? '').toString();
+          final lPeran = (row['peran'] ?? '').toString().toLowerCase().trim();
+          if (isSamePhone(lHp, rowHp) && lPeran == targetRole) {
             if (savedOwner.isEmpty) {
               savedOwner = (row['owner_phone'] ?? '').toString();
             }
@@ -400,7 +476,7 @@ class AuthService {
           }
         }
         // Fallback: jika Penjaga login di HP yang sudah punya akun Pemilik terdaftar, tautkan ke warung Pemilik tersebut
-        if (peran.toLowerCase() != 'pemilik' && savedOwner.trim().isEmpty) {
+        if (targetRole != 'pemilik' && savedOwner.trim().isEmpty) {
           final regOwnerHp = prefs.getString(_keyRegisteredPemilikPhone) ?? '';
           if (regOwnerHp.trim().isNotEmpty) {
             savedOwner = normalizePhone(regOwnerHp);
@@ -421,35 +497,35 @@ class AuthService {
           }
         }
         final user = PenggunaModel.fromMap({
-          ...response,
+          ...matchedRow,
           if (savedWarung.isNotEmpty) 'nama_warung': savedWarung,
-          'owner_phone':
-              peran.toLowerCase() == 'pemilik' ? cleanHp : savedOwner,
+          'owner_phone': targetRole == 'pemilik' ? rowHp : savedOwner,
         });
-        await saveLocalAccount(user: user, password: password);
+        await saveLocalAccount(user: user, password: trimmedPwd.isNotEmpty ? trimmedPwd : password);
         await saveActiveSession(user);
-        return user;
+        return AuthLoginResult(user: user);
       }
     } catch (e) {
       debugPrint('Login Supabase fallback ke cache lokal: $e');
     }
 
     // 2. Cek di cache akun terdaftar lokal (untuk mode offline / akun baru lokal)
+    final List<Map<String, dynamic>> localPhoneRows = [];
     try {
       final prefs = await SharedPreferences.getInstance();
       final localRows = await _loadLocalAccountsRaw(prefs);
       for (var row in localRows) {
-        final rowHp = normalizePhone((row['nomor_hp'] ?? '').toString());
-        final rowPwd = (row['password'] ?? '').toString();
-        final rowPeran = (row['peran'] ?? '').toString();
+        final rowHp = (row['nomor_hp'] ?? '').toString();
         final active = row['status_aktif'] != false;
+        if (!active || !isSamePhone(rowHp, cleanHp)) continue;
+        localPhoneRows.add(row);
 
-        if ((rowHp == cleanHp || rowHp == rawHp) &&
-            rowPwd == password &&
-            rowPeran.toLowerCase() == peran.toLowerCase() &&
-            active) {
+        final rowPwd = (row['password'] ?? '').toString();
+        final rowPeran = (row['peran'] ?? '').toString().toLowerCase().trim();
+
+        if (rowPeran == targetRole && passwordMatches(rowPwd)) {
           final mapCopy = Map<String, dynamic>.from(row);
-          if (peran.toLowerCase() != 'pemilik' &&
+          if (targetRole != 'pemilik' &&
               (mapCopy['owner_phone'] ?? '').toString().trim().isEmpty) {
             final regOwnerHp = prefs.getString(_keyRegisteredPemilikPhone) ?? '';
             if (regOwnerHp.trim().isNotEmpty) {
@@ -458,13 +534,45 @@ class AuthService {
           }
           final user = PenggunaModel.fromMap(mapCopy);
           await saveActiveSession(user);
-          return user;
+          return AuthLoginResult(user: user);
         }
       }
     } catch (e) {
       debugPrint('Gagal membaca akun lokal saat login: $e');
     }
 
-    return null;
+    // 3. Diagnosa pesan error yang akurat agar user tahu penyebab pastinya
+    final allPhoneRows = [...cloudPhoneRows, ...localPhoneRows];
+    if (allPhoneRows.isNotEmpty) {
+      final hasSameRole = allPhoneRows.any(
+        (r) => (r['peran'] ?? '').toString().toLowerCase().trim() == targetRole,
+      );
+      if (hasSameRole) {
+        return AuthLoginResult(
+          errorMessage:
+              'Kata sandi salah untuk akun $peran ini. Periksa kembali atau gunakan "Lupa kata sandi?".',
+        );
+      }
+      final otherRoleRaw = (allPhoneRows.first['peran'] ?? '').toString().trim();
+      final actualRole =
+          otherRoleRaw.toLowerCase() == 'pemilik' ? 'Pemilik' : 'Penjaga';
+      return AuthLoginResult(
+        errorMessage:
+            'Nomor HP ini terdaftar sebagai $actualRole, bukan $peran. Silakan pilih tab $actualRole lalu masuk kembali.',
+        suggestedRole: actualRole,
+      );
+    }
+
+    if (!cloudReached) {
+      return const AuthLoginResult(
+        errorMessage:
+            'Tidak dapat terhubung ke server SIMWAR. Periksa koneksi internet Anda lalu coba lagi.',
+      );
+    }
+
+    return AuthLoginResult(
+      errorMessage:
+          'Nomor HP $cleanHp belum terdaftar di SIMWAR. Pastikan nomor benar atau daftar akun terlebih dahulu.',
+    );
   }
 }

@@ -139,26 +139,31 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       _errorMsg = null;
     });
     final cleanHp = AuthService.normalizePhone(_phoneCtrl.text);
+    final variants = AuthService.phoneVariants(_phoneCtrl.text);
+    final newPwd = _newPasswordCtrl.text.trim();
 
     try {
       final client = Supabase.instance.client;
-      final response = await client
+      final updatedRows = await client
           .from('pengguna')
-          .update({'password': _newPasswordCtrl.text})
-          .eq('nomor_hp', cleanHp)
-          .select()
-          .maybeSingle();
+          .update({'password': newPwd})
+          .inFilter('nomor_hp', variants)
+          .select();
 
       final authService = AuthService();
       PenggunaModel pengguna;
-      if (response != null) {
+      if (updatedRows.isNotEmpty) {
+        final response = Map<String, dynamic>.from(updatedRows.first);
         pengguna = PenggunaModel.fromMap({
           ...response,
-          'nama_warung': PengaturanStore.instance.pengaturan.namaWarung,
+          if ((response['nama_warung'] ?? '').toString().trim().isEmpty)
+            'nama_warung': PengaturanStore.instance.pengaturan.namaWarung,
         });
       } else {
         final team = await authService.getTeamAccounts();
-        final match = team.where((u) => AuthService.normalizePhone(u.nomorHp) == cleanHp).toList();
+        final match = team
+            .where((u) => AuthService.isSamePhone(u.nomorHp, cleanHp))
+            .toList();
         if (match.isEmpty) {
           if (!mounted) return;
           setState(() {
@@ -172,7 +177,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
 
       await authService.saveLocalAccount(
         user: pengguna,
-        password: _newPasswordCtrl.text,
+        password: newPwd,
       );
       await authService.saveActiveSession(pengguna);
       await SessionDataService.loadAllForUser(pengguna);

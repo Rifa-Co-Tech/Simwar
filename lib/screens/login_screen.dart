@@ -90,7 +90,7 @@ class _LoginScreenState extends State<LoginScreen> {
     });
 
     try {
-      final pengguna = await _authService.login(
+      final result = await _authService.loginDetailed(
         nomorHp: _teleponCtrl.text.trim(),
         password: _sandiCtrl.text,
         peran: _peranDipilih,
@@ -98,6 +98,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
       if (!mounted) return;
 
+      final pengguna = result.user;
       if (pengguna != null) {
         // Muat seluruh data warung milik akun aktif (sinkronisasi Supabase lanjut terurut di HomeScreen)
         await SessionDataService.loadAllForUser(pengguna);
@@ -125,8 +126,8 @@ class _LoginScreenState extends State<LoginScreen> {
         );
       } else {
         setState(() {
-          _errorMsg =
-              'Nomor HP belum terdaftar atau kata sandi $_peranDipilih tidak sesuai. Pastikan Anda sudah mendaftar.';
+          _errorMsg = result.errorMessage ??
+              'Nomor HP belum terdaftar atau kata sandi $_peranDipilih tidak sesuai.';
         });
       }
     } catch (e) {
