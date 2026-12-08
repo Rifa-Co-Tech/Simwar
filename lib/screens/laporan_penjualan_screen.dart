@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../models/analisis_laba_model.dart';
 import '../models/barang_masuk_model.dart';
+import '../models/barang_model.dart';
 import '../models/pengaturan_warung_model.dart';
 import '../models/pengguna_model.dart';
 import '../services/cloud_sync_service.dart';
@@ -479,15 +480,21 @@ class _LaporanPenjualanScreenState extends State<LaporanPenjualanScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                title,
-                style: GoogleFonts.inter(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: _hijauTua,
+              Expanded(
+                child: Text(
+                  title,
+                  style: GoogleFonts.inter(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                    color: _hijauTua,
+                  ),
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
-              if (trailing != null) trailing,
+              if (trailing != null) ...[
+                const SizedBox(width: 8),
+                trailing,
+              ],
             ],
           ),
           child,
@@ -582,15 +589,36 @@ class _LaporanPenjualanScreenState extends State<LaporanPenjualanScreen> {
   Widget _buildRekapTitipanCard() {
     final titipanList = BarangMasukStore.instance.titipanOnly;
     int totalMasuk = 0;
+    int totalTerjual = 0;
     int totalNilaiSetor = 0;
+    int totalUntungWarung = 0;
     for (var t in titipanList) {
       for (var it in t.items) {
         totalMasuk += it.jumlah;
-        totalNilaiSetor += it.subtotal;
+        final b = BarangStore.instance.semua.firstWhere(
+          (item) =>
+              item.id == it.barangId ||
+              item.nama.trim().toLowerCase() == it.namaBarang.trim().toLowerCase(),
+          orElse: () => BarangModel(
+            id: '',
+            nama: it.namaBarang,
+            barcode: '',
+            kategori: 'Makanan',
+            hargaBeli: it.hargaBeli,
+            hargaJual: it.hargaJual ?? it.hargaBeli,
+            stok: it.jumlah,
+          ),
+        );
+        final int terjual = t.sudahDisetorKePenitip
+            ? (it.jumlah - (t.sisaRetur ?? 0)).clamp(0, it.jumlah)
+            : (it.jumlah - b.stok).clamp(0, it.jumlah);
+        totalTerjual += terjual;
+        totalNilaiSetor += terjual * it.hargaBeli;
+        final margin = b.hargaJual - it.hargaBeli;
+        totalUntungWarung += terjual * (margin > 0 ? margin : 0);
       }
     }
-    // Estimasi margin titipan rata-rata 20%
-    final int estimasiUntungWarung = (totalNilaiSetor * 0.20).round();
+    final int estimasiUntungWarung = totalUntungWarung;
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -641,7 +669,7 @@ class _LaporanPenjualanScreenState extends State<LaporanPenjualanScreen> {
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
-                  '${titipanList.length} Penitip · $totalMasuk pcs',
+                  '${titipanList.length} Penitip · $totalTerjual/$totalMasuk laku',
                   style: GoogleFonts.inter(fontSize: 11, fontWeight: FontWeight.bold, color: const Color(0xFFD97706)),
                 ),
               ),

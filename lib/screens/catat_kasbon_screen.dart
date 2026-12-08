@@ -411,7 +411,7 @@ class _CatatKasbonScreenState extends State<CatatKasbonScreen> {
                     onPressed: _tambahBarangManual,
                     icon: const Icon(Icons.add, color: _hijauAksi),
                     label: Text(
-                      '+ Tambah barang lain',
+                      'Tambah barang lain',
                       style: GoogleFonts.inter(
                         fontWeight: FontWeight.w600,
                         color: _hijauAksi,

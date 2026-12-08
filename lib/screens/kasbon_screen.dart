@@ -189,7 +189,7 @@ class _KasbonScreenState extends State<KasbonScreen> {
                             padding: const EdgeInsets.all(32),
                             child: Center(
                               child: Text(
-                                'Belum ada catatan kasbon pelanggan.\nKlik "+ Catat kasbon" di atas untuk menambahkan.',
+                                'Belum ada catatan kasbon pelanggan.\nKlik "+ Catat kasbon" di bawah untuk menambahkan.',
                                 style: GoogleFonts.inter(fontSize: 13, color: _abuTeks, height: 1.5),
                                 textAlign: TextAlign.center,
                               ),

@@ -108,12 +108,12 @@ class _KelolaTitipanScreenState extends State<KelolaTitipanScreen> {
         foregroundColor: Colors.white,
         icon: const Icon(Icons.add, size: 20),
         label: Text(
-          '+ Catat Titipan Baru',
+          'Catat Titipan Baru',
           style: GoogleFonts.inter(fontWeight: FontWeight.w700, fontSize: 13),
         ),
       ),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 10, 20, 90),
+        padding: const EdgeInsets.fromLTRB(20, 10, 20, 140),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

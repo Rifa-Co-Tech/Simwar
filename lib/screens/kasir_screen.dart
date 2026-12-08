@@ -463,8 +463,8 @@ class _KasirScreenState extends State<KasirScreen> {
                 16,
                 24,
                 widget.embeddedInNavbar
-                    ? (280 + MediaQuery.paddingOf(context).bottom)
-                    : (190 + MediaQuery.paddingOf(context).bottom),
+                    ? (315 + MediaQuery.paddingOf(context).bottom)
+                    : (225 + MediaQuery.paddingOf(context).bottom),
               ),
               physics: const BouncingScrollPhysics(),
               child: Center(

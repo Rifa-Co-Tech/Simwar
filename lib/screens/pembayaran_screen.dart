@@ -132,6 +132,7 @@ class _PembayaranScreenState extends State<PembayaranScreen> {
           pengguna: widget.pengguna,
         ),
       ),
+      result: true,
     );
   }
 
