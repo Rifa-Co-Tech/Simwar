@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -49,7 +50,9 @@ class BarcodeValidator {
   }
 }
 
-/// SIMWAR — Modal Pemindai Barcode Pro (Kamera HD, Auto-Recovery, Validasi 2-Frame & GS1, Zoom, & Scan Foto)
+/// SIMWAR — Modal Pemindai Barcode Pro
+/// Menggunakan CameraX 1.6 + SurfaceProducer (mobile_scanner 7.5), Auto-Zoom,
+/// Tap-to-Focus, Validasi Multi-Frame + Checksum GS1, serta Fallback Scan Foto.
 class PindaiBarcodeModal extends StatefulWidget {
   final List<ItemKeranjang> katalog;
   final Function(ItemKeranjang item) onBarangTerpindai;
@@ -78,10 +81,6 @@ class _PindaiBarcodeModalState extends State<PindaiBarcodeModal>
   static const Color _kuningAksen = Color(0xFFF8B62B);
   static const Color _merahAksen = Color(0xFFC8401E);
 
-  static const MethodChannel _nativeChannel = MethodChannel(
-    'dev.steenbakker.mobile_scanner/scanner/method',
-  );
-
   static const List<BarcodeFormat> _retailFormats = [
     BarcodeFormat.ean13,
     BarcodeFormat.ean8,
@@ -92,140 +91,69 @@ class _PindaiBarcodeModalState extends State<PindaiBarcodeModal>
     BarcodeFormat.qrCode,
   ];
 
-  late AnimationController _animCtrl;
-  late Animation<double> _laserAnim;
+  late final AnimationController _animCtrl;
+  late final Animation<double> _laserAnim;
   final TextEditingController _barcodeInputCtrl = TextEditingController();
   final FocusNode _inputFocus = FocusNode();
   final ImagePicker _picker = ImagePicker();
 
-  late MobileScannerController _scannerCtrl;
-  int _scannerWidgetKey = 0;
+  late final MobileScannerController _scannerCtrl;
 
-  bool _isTorchOn = false;
   bool _isRestartingCamera = false;
   bool _isLockedFlash = false;
   bool _hasPoppedRaw = false;
-  bool _usedFallbackResolution = false;
   double _zoomScale = 0.0;
   String? _pesanError;
   String? _terakhirDipindai;
 
-  // Anti-salah baca: verifikasi 2 frame identik beruntun (~0.06 detik di 30fps)
+  // Anti-salah baca: verifikasi konsensus multi-frame beruntun + checksum GS1
   String? _candidateCode;
   int _candidateHits = 0;
   DateTime _candidateAt = DateTime.fromMillisecondsSinceEpoch(0);
 
-  // Cooldown cerdas: cepat untuk barang berbeda, tahan 950ms untuk kode sama
+  // Cooldown cerdas anti-dobel scan: instan untuk barang berbeda atau setelah barang dijauhkan (>=550ms),
+  // namun menahan hingga 2.4 detik jika kemasan yang sama masih ditahan diam di depan kamera.
   String? _lastCommittedCode;
   DateTime _lastCommittedAt = DateTime.fromMillisecondsSinceEpoch(0);
-
-  MobileScannerController _createController({required bool useHd}) {
-    return MobileScannerController(
-      autoStart: false,
-      facing: CameraFacing.back,
-      detectionSpeed: DetectionSpeed.unrestricted,
-      cameraResolution: useHd ? const Size(1280, 720) : null,
-      useNewCameraSelector: useHd,
-      formats: _retailFormats,
-    );
-  }
+  DateTime _lastSeenCommittedCameraAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _scannerCtrl = _createController(useHd: true);
+
+    _scannerCtrl = MobileScannerController(
+      autoStart: true,
+      facing: CameraFacing.back,
+      detectionSpeed: DetectionSpeed.unrestricted,
+      cameraResolution: kIsWeb ? null : const Size(1280, 720),
+      autoZoom: !kIsWeb,
+      formats: _retailFormats,
+    );
 
     _animCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1500),
+      duration: const Duration(milliseconds: 1400),
     )..repeat(reverse: true);
 
     _laserAnim = Tween<double>(begin: 0.08, end: 0.92).animate(
       CurvedAnimation(parent: _animCtrl, curve: Curves.easeInOut),
     );
-
-    // Tunda sejenak agar transisi modal selesai, lalu force-reset & nyalakan kamera bersih
-    Future.delayed(const Duration(milliseconds: 220), () {
-      if (mounted) {
-        _startCameraSafely();
-      }
-    });
-  }
-
-  /// Paksa lepas sesi kamera & textureId native yang mungkin masih menggantung dari buka sebelumnya
-  Future<void> _forceResetNativeCamera() async {
-    try {
-      await MobileScannerPlatform.instance.stop();
-    } catch (_) {}
-    try {
-      await _nativeChannel.invokeMethod<void>('stop', {'force': true});
-    } catch (_) {}
-  }
-
-  Future<void> _startCameraSafely() async {
-    if (!mounted || _isRestartingCamera) return;
-    _isRestartingCamera = true;
-    try {
-      // 1. Pastikan tidak ada zombie textureId dari sesi scanner sebelumnya
-      await _forceResetNativeCamera();
-      if (!mounted) return;
-
-      // 2. Mulai kamera HD
-      await _scannerCtrl.start();
-      if (!mounted) return;
-
-      // 3. Jika gagal (karena start() menyimpan error di value.error, tidak melempar),
-      //    otomatis fallback ke mode resolusi universal CameraX tanpa perlu klik ulang!
-      final err = _scannerCtrl.value.error;
-      if (err != null &&
-          err.errorCode != MobileScannerErrorCode.permissionDenied &&
-          err.errorCode != MobileScannerErrorCode.unsupported &&
-          !_usedFallbackResolution) {
-        _usedFallbackResolution = true;
-        await _forceResetNativeCamera();
-        await Future.delayed(const Duration(milliseconds: 220));
-        if (!mounted) return;
-        final oldCtrl = _scannerCtrl;
-        _scannerCtrl = _createController(useHd: false);
-        _scannerWidgetKey++;
-        unawaited(oldCtrl.dispose());
-        if (mounted) setState(() {});
-        await Future.delayed(const Duration(milliseconds: 120));
-        if (mounted) {
-          await _scannerCtrl.start();
-        }
-      }
-    } catch (_) {
-      // Ditangani oleh errorBuilder MobileScanner
-    } finally {
-      _isRestartingCamera = false;
-      if (mounted) setState(() {});
-    }
   }
 
   Future<void> _restartCamera() async {
     if (!mounted || _isRestartingCamera) return;
     setState(() => _isRestartingCamera = true);
     try {
-      await _forceResetNativeCamera();
-      await Future.delayed(const Duration(milliseconds: 280));
-      if (!mounted) return;
-
-      final oldCtrl = _scannerCtrl;
-      _usedFallbackResolution = true;
-      _scannerCtrl = _createController(useHd: false);
-      _scannerWidgetKey++;
-      unawaited(oldCtrl.dispose());
-      setState(() {});
-
+      await _scannerCtrl.stop();
       await Future.delayed(const Duration(milliseconds: 150));
       if (!mounted) return;
       await _scannerCtrl.start();
-      if (_zoomScale > 0 && _scannerCtrl.value.isRunning) {
+      if (!kIsWeb && _zoomScale > 0 && _scannerCtrl.value.isRunning) {
         await _scannerCtrl.setZoomScale(_zoomScale);
       }
     } catch (_) {
+      // Ditangani oleh errorBuilder MobileScanner
     } finally {
       if (mounted) {
         setState(() => _isRestartingCamera = false);
@@ -233,25 +161,37 @@ class _PindaiBarcodeModalState extends State<PindaiBarcodeModal>
     }
   }
 
-  /// Fallback super-canggih: ambil foto barcode resolusi penuh lewat kamera bawaan HP lalu baca langsung
+  /// Fallback ambil foto barcode resolusi penuh lewat kamera bawaan perangkat (Android/iOS)
   Future<void> _scanDariFotoKamera() async {
+    if (kIsWeb) {
+      setState(() {
+        _pesanError =
+            'Scan via Foto tersedia di aplikasi Android. Di browser gunakan kamera live atau kolom ketik barcode.';
+      });
+      return;
+    }
+
     try {
-      await _forceResetNativeCamera();
+      await _scannerCtrl.stop();
       final img = await _picker.pickImage(
         source: ImageSource.camera,
-        imageQuality: 92,
+        imageQuality: 95,
       );
       if (img == null || !mounted) {
-        unawaited(_startCameraSafely());
+        unawaited(_scannerCtrl.start());
         return;
       }
 
-      final capture = await _scannerCtrl.analyzeImage(img.path);
+      final capture = await _scannerCtrl.analyzeImage(
+        img.path,
+        formats: _retailFormats,
+      );
       if (!mounted) return;
       if (capture != null && capture.barcodes.isNotEmpty) {
         for (final b in capture.barcodes) {
           final raw = b.rawValue?.trim() ?? '';
-          if (raw.isNotEmpty) {
+          if (raw.isNotEmpty &&
+              BarcodeValidator.isValidBarcode(raw, b.format)) {
             _prosesKodeBarcode(raw, fromCamera: true);
             return;
           }
@@ -269,13 +209,14 @@ class _PindaiBarcodeModalState extends State<PindaiBarcodeModal>
       }
     } finally {
       if (mounted && !_hasPoppedRaw) {
-        unawaited(_startCameraSafely());
+        unawaited(_scannerCtrl.start());
       }
     }
   }
 
   Future<void> _setZoom(double scale) async {
     setState(() => _zoomScale = scale);
+    if (kIsWeb) return;
     try {
       if (_scannerCtrl.value.isRunning) {
         await _scannerCtrl.setZoomScale(scale);
@@ -285,24 +226,40 @@ class _PindaiBarcodeModalState extends State<PindaiBarcodeModal>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (!mounted) return;
-    if (state == AppLifecycleState.resumed) {
-      unawaited(_startCameraSafely());
-    } else if (state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.paused) {
-      unawaited(_forceResetNativeCamera());
+    if (!mounted || !_scannerCtrl.value.hasCameraPermission) return;
+    switch (state) {
+      case AppLifecycleState.detached:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.paused:
+        return;
+      case AppLifecycleState.resumed:
+        unawaited(_scannerCtrl.start());
+      case AppLifecycleState.inactive:
+        unawaited(_scannerCtrl.stop());
     }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    unawaited(_forceResetNativeCamera());
-    _scannerCtrl.dispose();
+    unawaited(_scannerCtrl.dispose());
     _animCtrl.dispose();
     _barcodeInputCtrl.dispose();
     _inputFocus.dispose();
     super.dispose();
+  }
+
+  int _requiredConsensusFrames(BarcodeFormat format) {
+    switch (format) {
+      case BarcodeFormat.qrCode:
+        return 1;
+      case BarcodeFormat.ean13:
+      case BarcodeFormat.ean8:
+      case BarcodeFormat.upcA:
+        return 2;
+      default:
+        return 3;
+    }
   }
 
   void _onCameraDetect(BarcodeCapture capture) {
@@ -317,6 +274,18 @@ class _PindaiBarcodeModalState extends State<PindaiBarcodeModal>
         continue;
       }
 
+      // Cegah dobel-scan tidak sengaja saat barang yang sama masih ditahan di depan kamera
+      if (_lastCommittedCode == raw) {
+        final gapSinceLastSeen =
+            now.difference(_lastSeenCommittedCameraAt).inMilliseconds;
+        final elapsedSinceCommit =
+            now.difference(_lastCommittedAt).inMilliseconds;
+        if (gapSinceLastSeen < 550 && elapsedSinceCommit < 2400) {
+          _lastSeenCommittedCameraAt = now;
+          continue;
+        }
+      }
+
       final withinWindow = now.difference(_candidateAt).inMilliseconds <= 750;
       if (_candidateCode == raw && withinWindow) {
         _candidateHits++;
@@ -326,7 +295,7 @@ class _PindaiBarcodeModalState extends State<PindaiBarcodeModal>
       }
       _candidateAt = now;
 
-      final requiredHits = barcode.format == BarcodeFormat.qrCode ? 1 : 2;
+      final requiredHits = _requiredConsensusFrames(barcode.format);
       if (_candidateHits >= requiredHits) {
         _candidateHits = 0;
         _candidateCode = null;
@@ -341,12 +310,16 @@ class _PindaiBarcodeModalState extends State<PindaiBarcodeModal>
     if (cleanCode.isEmpty || _hasPoppedRaw) return;
 
     final now = DateTime.now();
+    final minDebounceMs = fromCamera ? 600 : 250;
     if (_lastCommittedCode == cleanCode &&
-        now.difference(_lastCommittedAt).inMilliseconds < 950) {
+        now.difference(_lastCommittedAt).inMilliseconds < minDebounceMs) {
       return;
     }
     _lastCommittedCode = cleanCode;
     _lastCommittedAt = now;
+    if (fromCamera) {
+      _lastSeenCommittedCameraAt = now;
+    }
 
     if (fromCamera) {
       HapticFeedback.mediumImpact();
@@ -427,10 +400,7 @@ class _PindaiBarcodeModalState extends State<PindaiBarcodeModal>
         return 'Izin kamera belum aktif. Aktifkan di Pengaturan lalu tekan Muat Ulang.\n$tag';
       case MobileScannerErrorCode.unsupported:
         return 'Kamera live tidak didukung perangkat ini. Gunakan Scan Foto atau input manual.\n$tag';
-      case MobileScannerErrorCode.controllerAlreadyInitialized:
-      case MobileScannerErrorCode.controllerDisposed:
-      case MobileScannerErrorCode.controllerUninitialized:
-      case MobileScannerErrorCode.genericError:
+      default:
         return 'Kamera perlu dimuat ulang.\n$tag';
     }
   }
@@ -442,9 +412,7 @@ class _PindaiBarcodeModalState extends State<PindaiBarcodeModal>
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
         decoration: BoxDecoration(
-          color: active
-              ? _hijauAksi
-              : Colors.black.withValues(alpha: 0.55),
+          color: active ? _hijauAksi : Colors.black.withValues(alpha: 0.55),
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
             color: active ? Colors.greenAccent : Colors.white24,
@@ -512,7 +480,7 @@ class _PindaiBarcodeModalState extends State<PindaiBarcodeModal>
                       overflow: TextOverflow.ellipsis,
                     ),
                     Text(
-                      'Validasi 2-Frame & GS1 · Scan Foto Tersedia',
+                      'Auto-Zoom · Validasi GS1 & Multi-Frame',
                       style: GoogleFonts.inter(
                         fontSize: 10.5,
                         fontWeight: FontWeight.w500,
@@ -523,19 +491,25 @@ class _PindaiBarcodeModalState extends State<PindaiBarcodeModal>
                   ],
                 ),
               ),
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                icon: Icon(
-                  _isTorchOn ? Icons.flash_on : Icons.flash_off,
-                  color: _isTorchOn ? _kuningAksen : _abuTeks,
-                  size: 21,
-                ),
-                tooltip: 'Senter Kamera',
-                onPressed: () {
-                  if (_scannerCtrl.value.isRunning) {
-                    _scannerCtrl.toggleTorch();
-                    setState(() => _isTorchOn = !_isTorchOn);
-                  }
+              ValueListenableBuilder<MobileScannerState>(
+                valueListenable: _scannerCtrl,
+                builder: (context, state, _) {
+                  final torchOn = state.torchState == TorchState.on;
+                  return IconButton(
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(
+                      torchOn ? Icons.flash_on : Icons.flash_off,
+                      color: torchOn ? _kuningAksen : _abuTeks,
+                      size: 21,
+                    ),
+                    tooltip: 'Senter Kamera',
+                    onPressed: () {
+                      if (state.isRunning &&
+                          state.torchState != TorchState.unavailable) {
+                        _scannerCtrl.toggleTorch();
+                      }
+                    },
+                  );
                 },
               ),
               IconButton(
@@ -585,11 +559,11 @@ class _PindaiBarcodeModalState extends State<PindaiBarcodeModal>
                     alignment: Alignment.center,
                     children: [
                       MobileScanner(
-                        key: ValueKey(_scannerWidgetKey),
                         controller: _scannerCtrl,
-                        scanWindow: scanRect,
+                        scanWindow: kIsWeb ? null : scanRect,
+                        tapToFocus: !kIsWeb,
                         onDetect: _onCameraDetect,
-                        placeholderBuilder: (context, child) {
+                        placeholderBuilder: (context) {
                           return Center(
                             child: Column(
                               mainAxisAlignment: MainAxisAlignment.center,
@@ -604,7 +578,7 @@ class _PindaiBarcodeModalState extends State<PindaiBarcodeModal>
                                 ),
                                 const SizedBox(height: 10),
                                 Text(
-                                  'Mengaktifkan kamera...',
+                                  'Mengaktifkan kamera HD...',
                                   style: GoogleFonts.inter(
                                     color: Colors.white70,
                                     fontSize: 11.5,
@@ -614,7 +588,7 @@ class _PindaiBarcodeModalState extends State<PindaiBarcodeModal>
                             ),
                           );
                         },
-                        errorBuilder: (context, error, child) {
+                        errorBuilder: (context, error) {
                           return Center(
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
@@ -649,7 +623,10 @@ class _PindaiBarcodeModalState extends State<PindaiBarcodeModal>
                                         onPressed: _isRestartingCamera
                                             ? null
                                             : _restartCamera,
-                                        icon: const Icon(Icons.refresh, size: 15),
+                                        icon: const Icon(
+                                          Icons.refresh,
+                                          size: 15,
+                                        ),
                                         label: Text(
                                           _isRestartingCamera
                                               ? 'Memuat...'
@@ -667,38 +644,42 @@ class _PindaiBarcodeModalState extends State<PindaiBarcodeModal>
                                             vertical: 7,
                                           ),
                                           shape: RoundedRectangleBorder(
-                                            borderRadius: BorderRadius.circular(10),
+                                            borderRadius: BorderRadius.circular(
+                                              10,
+                                            ),
                                           ),
                                         ),
                                       ),
-                                      OutlinedButton.icon(
-                                        onPressed: _scanDariFotoKamera,
-                                        icon: const Icon(
-                                          Icons.camera_alt_outlined,
-                                          size: 15,
-                                          color: Colors.white,
-                                        ),
-                                        label: Text(
-                                          'Scan via Foto',
-                                          style: GoogleFonts.inter(
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w700,
+                                      if (!kIsWeb)
+                                        OutlinedButton.icon(
+                                          onPressed: _scanDariFotoKamera,
+                                          icon: const Icon(
+                                            Icons.camera_alt_outlined,
+                                            size: 15,
                                             color: Colors.white,
                                           ),
+                                          label: Text(
+                                            'Scan via Foto',
+                                            style: GoogleFonts.inter(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: Colors.white,
+                                            ),
+                                          ),
+                                          style: OutlinedButton.styleFrom(
+                                            side: const BorderSide(
+                                              color: Colors.white54,
+                                            ),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 12,
+                                              vertical: 7,
+                                            ),
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(10),
+                                            ),
+                                          ),
                                         ),
-                                        style: OutlinedButton.styleFrom(
-                                          side: const BorderSide(
-                                            color: Colors.white54,
-                                          ),
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 12,
-                                            vertical: 7,
-                                          ),
-                                          shape: RoundedRectangleBorder(
-                                            borderRadius: BorderRadius.circular(10),
-                                          ),
-                                        ),
-                                      ),
                                     ],
                                   ),
                                 ],
@@ -708,7 +689,7 @@ class _PindaiBarcodeModalState extends State<PindaiBarcodeModal>
                         },
                       ),
 
-                      // Overlay Kotak Pembidik Presisi (hanya tampil saat kamera berjalan)
+                      // Overlay Kotak Pembidik Presisi (hanya tampil saat kamera berjalan tanpa error)
                       ValueListenableBuilder<MobileScannerState>(
                         valueListenable: _scannerCtrl,
                         builder: (context, state, _) {
@@ -731,8 +712,9 @@ class _PindaiBarcodeModalState extends State<PindaiBarcodeModal>
                                         width: _isLockedFlash ? 3.5 : 2.5,
                                       ),
                                       color: _isLockedFlash
-                                          ? Colors.greenAccent
-                                              .withValues(alpha: 0.16)
+                                          ? Colors.greenAccent.withValues(
+                                              alpha: 0.16,
+                                            )
                                           : Colors.transparent,
                                     ),
                                   ),
@@ -784,60 +766,61 @@ class _PindaiBarcodeModalState extends State<PindaiBarcodeModal>
                         },
                       ),
 
-                      // Bar Kontrol Zoom & Info di Bawah Kamera
-                      Positioned(
-                        left: 10,
-                        right: 10,
-                        bottom: 8,
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            GestureDetector(
-                              onTap: _scanDariFotoKamera,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 9,
-                                  vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: Colors.black.withValues(alpha: 0.65),
-                                  borderRadius: BorderRadius.circular(10),
-                                  border: Border.all(color: Colors.white24),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(
-                                      Icons.camera_alt_outlined,
-                                      color: Colors.greenAccent,
-                                      size: 13,
-                                    ),
-                                    const SizedBox(width: 5),
-                                    Text(
-                                      'Scan Foto',
-                                      style: GoogleFonts.inter(
-                                        color: Colors.white,
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w600,
+                      // Bar Kontrol Zoom & Scan Foto di Bawah Kamera
+                      if (!kIsWeb)
+                        Positioned(
+                          left: 10,
+                          right: 10,
+                          bottom: 8,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              GestureDetector(
+                                onTap: _scanDariFotoKamera,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 9,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.65),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(color: Colors.white24),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        Icons.camera_alt_outlined,
+                                        color: Colors.greenAccent,
+                                        size: 13,
                                       ),
-                                    ),
-                                  ],
+                                      const SizedBox(width: 5),
+                                      Text(
+                                        'Scan Foto',
+                                        style: GoogleFonts.inter(
+                                          color: Colors.white,
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
-                            ),
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                _buildZoomChip('1x', 0.0),
-                                const SizedBox(width: 4),
-                                _buildZoomChip('1.5x', 0.35),
-                                const SizedBox(width: 4),
-                                _buildZoomChip('2x', 0.65),
-                              ],
-                            ),
-                          ],
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  _buildZoomChip('1x', 0.0),
+                                  const SizedBox(width: 4),
+                                  _buildZoomChip('1.5x', 0.35),
+                                  const SizedBox(width: 4),
+                                  _buildZoomChip('2x', 0.65),
+                                ],
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
                     ],
                   );
                 },
