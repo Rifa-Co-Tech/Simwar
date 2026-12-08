@@ -139,16 +139,29 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       _errorMsg = null;
     });
     final cleanHp = AuthService.normalizePhone(_phoneCtrl.text);
-    final variants = AuthService.phoneVariants(_phoneCtrl.text);
     final newPwd = _newPasswordCtrl.text.trim();
 
     try {
       final client = Supabase.instance.client;
-      final updatedRows = await client
+      final allRows = await client
           .from('pengguna')
-          .update({'password': newPwd})
-          .inFilter('nomor_hp', variants)
-          .select();
+          .select()
+          .timeout(const Duration(seconds: 10));
+      final matchedIds = <dynamic>[];
+      for (final row in allRows) {
+        if (AuthService.isSamePhone((row['nomor_hp'] ?? '').toString(), cleanHp)) {
+          matchedIds.add(row['id_pengguna']);
+        }
+      }
+      final List<dynamic> updatedRows = [];
+      for (final id in matchedIds) {
+        final upd = await client
+            .from('pengguna')
+            .update({'password': newPwd})
+            .eq('id_pengguna', id)
+            .select();
+        updatedRows.addAll(upd);
+      }
 
       final authService = AuthService();
       PenggunaModel pengguna;

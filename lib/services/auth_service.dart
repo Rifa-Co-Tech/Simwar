@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/pengaturan_warung_model.dart';
@@ -21,7 +22,11 @@ class AuthLoginResult {
 }
 
 class AuthService {
-  final _client = Supabase.instance.client;
+  static const String _supabaseUrl = 'https://vcdqvxuwpxdbadavjwym.supabase.co';
+  static const String _supabaseAnonKey =
+      'sb_publishable_ahrFUu2QiZuNveLHFFcKoQ_EkswUutm';
+
+  SupabaseClient get _client => Supabase.instance.client;
 
   static const String _keyActiveSession = 'simwar_active_session_v1';
   static const String _keyLocalAccounts = 'simwar_local_accounts_v1';
@@ -275,15 +280,18 @@ class AuthService {
     PenggunaModel? pengguna;
 
     try {
-      final variants = phoneVariants(cleanHp);
-      final existingRows = await _client
+      final allRows = await _client
           .from('pengguna')
           .select()
-          .inFilter('nomor_hp', variants)
-          .ilike('peran', roleTitle);
-      final Map<String, dynamic>? existing = existingRows.isNotEmpty
-          ? Map<String, dynamic>.from(existingRows.first)
-          : null;
+          .ilike('peran', roleTitle)
+          .timeout(const Duration(seconds: 10));
+      Map<String, dynamic>? existing;
+      for (final r in allRows) {
+        if (isSamePhone((r['nomor_hp'] ?? '').toString(), cleanHp)) {
+          existing = Map<String, dynamic>.from(r);
+          break;
+        }
+      }
 
       final fullPayload = {
         'nama': nama.trim(),
@@ -420,7 +428,6 @@ class AuthService {
     required String peran,
   }) async {
     final cleanHp = normalizePhone(nomorHp);
-    final variants = phoneVariants(nomorHp);
     final targetRole = peran.toLowerCase().trim();
     final trimmedPwd = password.trim();
 
@@ -431,17 +438,65 @@ class AuthService {
 
     final List<Map<String, dynamic>> cloudPhoneRows = [];
     bool cloudReached = false;
+    String? cloudError;
 
-    // 1. Cek di Supabase terlebih dahulu menggunakan seluruh variasi format nomor (08 / 628 / +628)
+    // 1A. Ambil data pengguna aktif dari Supabase SDK (filter di Dart agar kebal variasi +62/62/08 & encoding URL)
+    List<Map<String, dynamic>> allCloudActiveRows = [];
     try {
       final rawRows = await _client
           .from('pengguna')
           .select()
-          .inFilter('nomor_hp', variants)
-          .eq('status_aktif', true);
+          .eq('status_aktif', true)
+          .timeout(const Duration(seconds: 10));
       cloudReached = true;
       for (final row in rawRows) {
-        cloudPhoneRows.add(Map<String, dynamic>.from(row));
+        allCloudActiveRows.add(Map<String, dynamic>.from(row));
+      }
+    } catch (e) {
+      cloudError = e.toString();
+      debugPrint('Login Supabase SDK gagal, coba HTTP REST langsung: $e');
+    }
+
+    // 1B. Fallback langsung via HTTP REST jika Supabase SDK melempar error / socket stale setelah logout
+    if (!cloudReached) {
+      try {
+        final uri = Uri.parse(
+          '$_supabaseUrl/rest/v1/pengguna?select=*&status_aktif=eq.true',
+        );
+        final res = await http.get(
+          uri,
+          headers: const {
+            'apikey': _supabaseAnonKey,
+            'Authorization': 'Bearer $_supabaseAnonKey',
+            'Accept': 'application/json',
+          },
+        ).timeout(const Duration(seconds: 10));
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+          final decoded = jsonDecode(res.body);
+          if (decoded is List) {
+            cloudReached = true;
+            cloudError = null;
+            for (final item in decoded) {
+              if (item is Map) {
+                allCloudActiveRows.add(Map<String, dynamic>.from(item));
+              }
+            }
+          }
+        } else {
+          cloudError = 'HTTP ${res.statusCode}';
+        }
+      } catch (e) {
+        cloudError = e.toString();
+        debugPrint('Login HTTP REST langsung juga gagal: $e');
+      }
+    }
+
+    if (cloudReached) {
+      for (final row in allCloudActiveRows) {
+        final rowHp = (row['nomor_hp'] ?? '').toString();
+        if (isSamePhone(rowHp, cleanHp)) {
+          cloudPhoneRows.add(row);
+        }
       }
 
       // Cari kecocokan peran + kata sandi
@@ -456,9 +511,11 @@ class AuthService {
       }
 
       if (matchedRow != null) {
-        final rowHp = normalizePhone((matchedRow['nomor_hp'] ?? cleanHp).toString());
+        final rowHp =
+            normalizePhone((matchedRow['nomor_hp'] ?? cleanHp).toString());
         String savedOwner = (matchedRow['owner_phone'] ?? '').toString().trim();
-        String savedWarung = (matchedRow['nama_warung'] ?? '').toString().trim();
+        String savedWarung =
+            (matchedRow['nama_warung'] ?? '').toString().trim();
 
         final prefs = await SharedPreferences.getInstance();
         final localRows = await _loadLocalAccountsRaw(prefs);
@@ -501,12 +558,13 @@ class AuthService {
           if (savedWarung.isNotEmpty) 'nama_warung': savedWarung,
           'owner_phone': targetRole == 'pemilik' ? rowHp : savedOwner,
         });
-        await saveLocalAccount(user: user, password: trimmedPwd.isNotEmpty ? trimmedPwd : password);
+        await saveLocalAccount(
+          user: user,
+          password: trimmedPwd.isNotEmpty ? trimmedPwd : password,
+        );
         await saveActiveSession(user);
         return AuthLoginResult(user: user);
       }
-    } catch (e) {
-      debugPrint('Login Supabase fallback ke cache lokal: $e');
     }
 
     // 2. Cek di cache akun terdaftar lokal (untuk mode offline / akun baru lokal)
@@ -541,7 +599,17 @@ class AuthService {
       debugPrint('Gagal membaca akun lokal saat login: $e');
     }
 
-    // 3. Diagnosa pesan error yang akurat agar user tahu penyebab pastinya
+    // 3. Diagnosa pesan error yang akurat (jangan tutupi error server dengan cache lokal)
+    if (!cloudReached) {
+      final shortErr = (cloudError ?? 'koneksi bermasalah');
+      final clipped =
+          shortErr.length > 90 ? '${shortErr.substring(0, 90)}...' : shortErr;
+      return AuthLoginResult(
+        errorMessage:
+            'Tidak dapat terhubung ke server SIMWAR ($clipped). Periksa internet Anda lalu coba lagi.',
+      );
+    }
+
     final allPhoneRows = [...cloudPhoneRows, ...localPhoneRows];
     if (allPhoneRows.isNotEmpty) {
       final hasSameRole = allPhoneRows.any(
@@ -560,13 +628,6 @@ class AuthService {
         errorMessage:
             'Nomor HP ini terdaftar sebagai $actualRole, bukan $peran. Silakan pilih tab $actualRole lalu masuk kembali.',
         suggestedRole: actualRole,
-      );
-    }
-
-    if (!cloudReached) {
-      return const AuthLoginResult(
-        errorMessage:
-            'Tidak dapat terhubung ke server SIMWAR. Periksa koneksi internet Anda lalu coba lagi.',
       );
     }
 
