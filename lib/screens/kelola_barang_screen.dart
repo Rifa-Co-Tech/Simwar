@@ -98,7 +98,12 @@ class _KelolaBarangScreenState extends State<KelolaBarangScreen> {
   @override
   Widget build(BuildContext context) {
     final list = _daftarBarang;
-    final totalJenis = BarangStore.instance.semua.length;
+    final semuaBatch = BarangStore.instance.semua;
+    final uniqueGroups =
+        semuaBatch.map((b) => BarangStore.productGroupKey(b)).toSet().length;
+    final subtitleKatalog = semuaBatch.length > uniqueGroups
+        ? '$uniqueGroups jenis barang (${semuaBatch.length} batch terdaftar)'
+        : '$uniqueGroups jenis barang terdaftar';
 
     return Scaffold(
       backgroundColor: _bgLayar,
@@ -169,7 +174,7 @@ class _KelolaBarangScreenState extends State<KelolaBarangScreen> {
                             ),
                           ),
                           Text(
-                            '$totalJenis jenis barang terdaftar',
+                            subtitleKatalog,
                             style: GoogleFonts.inter(
                               fontSize: 11,
                               fontWeight: FontWeight.w400,
@@ -283,6 +288,14 @@ class _KelolaBarangScreenState extends State<KelolaBarangScreen> {
   }
 
   Widget _buildBarangCard(BarangModel b) {
+    final siblings = BarangStore.instance.cariSemuaBatchSejenis(b);
+    final batchIdx = siblings.indexWhere((s) => s.id == b.id);
+    final batchLabel = siblings.length > 1 && batchIdx != -1
+        ? 'Batch ${batchIdx + 1}/${siblings.length}'
+        : null;
+    final isGroupMenipis =
+        BarangStore.instance.totalStokSejenis(b) <= b.batasMin;
+
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(12),
@@ -305,13 +318,41 @@ class _KelolaBarangScreenState extends State<KelolaBarangScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  b.nama,
-                  style: GoogleFonts.inter(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    color: const Color(0xFF1F2D26),
-                  ),
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        b.nama,
+                        style: GoogleFonts.inter(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: const Color(0xFF1F2D26),
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (batchLabel != null)
+                      Container(
+                        margin: const EdgeInsets.only(left: 6),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFE3EFE8),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          batchLabel,
+                          style: GoogleFonts.inter(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: _hijauTua,
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
                 const SizedBox(height: 2),
                 Text(
@@ -334,7 +375,7 @@ class _KelolaBarangScreenState extends State<KelolaBarangScreen> {
                       style: GoogleFonts.inter(
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
-                        color: b.isStokMenipis
+                        color: isGroupMenipis
                             ? const Color(0xFFC8401E)
                             : const Color(0xFF1F2D26),
                       ),
@@ -348,7 +389,7 @@ class _KelolaBarangScreenState extends State<KelolaBarangScreen> {
                             fontWeight: FontWeight.w600,
                             color: b.isHampirKedaluwarsa
                                 ? const Color(0xFFC8401E)
-                                : _abuTeks,
+                                : _hijauAksi,
                           ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,

@@ -186,6 +186,7 @@ class LaporanService {
   List<Map<String, dynamic>> get dataGrafikMingguan => getDataGrafikMingguan();
 
   /// Analisis performa penjualan seluruh produk dari transaksi nyata
+  /// (Menggabungkan stok multi-batch produk sejenis agar jumlah terjual tidak terhitung ganda)
   List<ItemLabaAnalisis> getProdukAnalisisByPeriode(String periode) {
     final trxs = getTransaksiByPeriode(periode);
     final Map<String, int> qtyTerjualMap = {};
@@ -197,17 +198,25 @@ class LaporanService {
       }
     }
 
+    final Map<String, List<BarangModel>> groups = {};
+    for (final b in BarangStore.instance.semua) {
+      groups.putIfAbsent(b.nama.trim().toLowerCase(), () => []).add(b);
+    }
+
     final List<ItemLabaAnalisis> hasil = [];
-    for (var b in BarangStore.instance.semua) {
-      final terjual = qtyTerjualMap[b.nama.trim().toLowerCase()] ?? 0;
+    for (final entry in groups.entries) {
+      final batches = entry.value;
+      final primary = batches.first;
+      final totalSisaStok = batches.fold<int>(0, (sum, x) => sum + x.stok);
+      final terjual = qtyTerjualMap[entry.key] ?? 0;
       hasil.add(ItemLabaAnalisis(
-        id: b.id,
-        nama: b.nama,
-        kategori: b.kategori,
-        hargaBeli: b.hargaBeli,
-        hargaJual: b.hargaJual,
+        id: primary.id,
+        nama: primary.nama,
+        kategori: primary.kategori,
+        hargaBeli: primary.hargaBeli,
+        hargaJual: primary.hargaJual,
         terjual: terjual,
-        sisaStok: b.stok,
+        sisaStok: totalSisaStok,
       ));
     }
 

@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:simwar_warung_azzam/models/analisis_laba_model.dart';
 import 'package:simwar_warung_azzam/models/barang_model.dart';
 import 'package:simwar_warung_azzam/models/item_keranjang.dart';
 import 'package:simwar_warung_azzam/models/kasbon_model.dart';
@@ -444,6 +445,135 @@ void main() {
       expect(BarcodeValidator.isValidBarcode('96385075', BarcodeFormat.ean8), isFalse);
       expect(BarcodeValidator.isValidBarcode('036000291452', BarcodeFormat.upcA), isTrue);
       expect(BarcodeValidator.isValidBarcode('036000291459', BarcodeFormat.upcA), isFalse);
+    });
+  });
+
+  group('10. Cloud Roundtrip tgl_kedaluwarsa & Multi-Batch Kedaluwarsa', () {
+    test('toCloudRow -> BarangModel.fromMap mempertahankan tgl_kedaluwarsa dan batas_min secara utuh', () {
+      final original = BarangModel(
+        id: 'tp-1',
+        nama: 'Teh Pucuk Harum Original',
+        barcode: '8996001600146',
+        kategori: 'Minuman',
+        hargaBeli: 3500,
+        hargaJual: 4000,
+        stok: 14,
+        batasMin: 8,
+        tglKedaluwarsa: DateTime(2026, 10, 2),
+      );
+
+      final cloudRow = original.toCloudRow('081299507150');
+      final parsed = BarangModel.fromMap(cloudRow);
+
+      expect(parsed.tglKedaluwarsa, isNotNull);
+      expect(parsed.tglKedaluwarsa!.year, 2026);
+      expect(parsed.tglKedaluwarsa!.month, 10);
+      expect(parsed.tglKedaluwarsa!.day, 2);
+      expect(parsed.batasMin, 8);
+      expect(parsed.isLewatKedaluwarsa, isTrue);
+    });
+
+    test('dua batch produk sama dengan dua tanggal kedaluwarsa tersimpan utuh & agregasi stok menipis akurat', () {
+      final batch1 = BarangModel(
+        id: 'tp-b1',
+        nama: 'Teh Pucuk Harum Original',
+        barcode: '8996001600146',
+        kategori: 'Minuman',
+        hargaBeli: 3500,
+        hargaJual: 4000,
+        stok: 6,
+        batasMin: 10,
+        tglKedaluwarsa: DateTime.now().add(const Duration(days: 5)),
+      );
+      final batch2 = BarangModel(
+        id: 'tp-b2',
+        nama: 'Teh Pucuk Harum Original',
+        barcode: '8996001600146',
+        kategori: 'Minuman',
+        hargaBeli: 3500,
+        hargaJual: 4000,
+        stok: 14,
+        batasMin: 10,
+        tglKedaluwarsa: DateTime.now().add(const Duration(days: 120)),
+      );
+
+      BarangStore.instance.tambahBarang(batch2);
+      BarangStore.instance.tambahBarang(batch1);
+
+      final siblings = BarangStore.instance.cariSemuaBatchSejenis(batch1);
+      expect(siblings.length, 2);
+      expect(siblings.first.id, 'tp-b1'); // FEFO terdekat duluan
+      expect(BarangStore.instance.semuaBerKedaluwarsa.length, 2);
+      expect(BarangStore.instance.hampirKedaluwarsa.length, 1);
+      // Total stok 6 + 14 = 20 > batasMin 10 -> TIDAK boleh dianggap stok menipis
+      expect(BarangStore.instance.stokMenipis, isEmpty);
+    });
+
+    test('batch aman tidak menghapus notifikasi kedaluwarsa milik batch lain dari produk yang sama', () {
+      final notifBatchDekat = NotifikasiModel(
+        id: 'exp_item_tp-b1',
+        judul: 'Peringatan Kedaluwarsa: Teh Pucuk Harum Original',
+        pesan: 'Batch Exp 12 Des 2026 tersisa 2 hari!',
+        waktu: DateTime.now(),
+        kategori: KategoriNotif.stok,
+        routeTarget: 'kedaluwarsa',
+      );
+
+      NotifikasiStore.instance.sinkronNotifikasiKedaluwarsaBarang(
+        barangId: 'tp-b1',
+        namaBarang: 'Teh Pucuk Harum Original',
+        notifBaru: notifBatchDekat,
+      );
+      // Batch 2 masih aman (notifBaru: null) -> notif batch 1 tidak boleh terhapus
+      NotifikasiStore.instance.sinkronNotifikasiKedaluwarsaBarang(
+        barangId: 'tp-b2',
+        namaBarang: 'Teh Pucuk Harum Original',
+        notifBaru: null,
+      );
+
+      expect(
+        NotifikasiStore.instance.semua.where((n) => n.id == 'exp_item_tp-b1').length,
+        1,
+      );
+    });
+
+    test('analisis laba menggabungkan sisa stok multi-batch tanpa menggandakan jumlah terjual', () {
+      BarangStore.instance.tambahBarang(BarangModel(
+        id: 'tp-1',
+        nama: 'Teh Pucuk',
+        barcode: '8996001600146',
+        kategori: 'Minuman',
+        hargaBeli: 3500,
+        hargaJual: 4000,
+        stok: 4,
+        tglKedaluwarsa: DateTime(2026, 12, 20),
+      ));
+      BarangStore.instance.tambahBarang(BarangModel(
+        id: 'tp-2',
+        nama: 'Teh Pucuk',
+        barcode: '8996001600146',
+        kategori: 'Minuman',
+        hargaBeli: 3500,
+        hargaJual: 4000,
+        stok: 10,
+        tglKedaluwarsa: DateTime(2027, 4, 15),
+      ));
+      TransaksiStore.instance.tambahTransaksi(TransaksiModel(
+        id: 'trx-tp',
+        kode: 'TRX-0099',
+        kasir: 'Radika',
+        metode: 'Tunai',
+        status: 'Selesai',
+        total: 12000,
+        items: [
+          ItemKeranjang(id: 'tp-1', nama: 'Teh Pucuk', harga: 4000, jumlah: 3),
+        ],
+      ));
+
+      final analisis = LaporanService.instance.getProdukAnalisisByPeriode('Semua');
+      expect(analisis.length, 1);
+      expect(analisis.first.terjual, 3);
+      expect(analisis.first.sisaStok, 14);
     });
   });
 }

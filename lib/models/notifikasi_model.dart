@@ -196,8 +196,11 @@ class NotifikasiStore {
       if (n.id == 'stok_item_$barangId' || n.id.startsWith('stok_${barangId}_')) {
         return true;
       }
-      final j = n.judul.trim().toLowerCase();
-      return j == 'stok menipis: $namaLower' || j == 'stok habis: $namaLower';
+      if (!n.id.startsWith('stok_item_') && !n.id.startsWith('stok_')) {
+        final j = n.judul.trim().toLowerCase();
+        return j == 'stok menipis: $namaLower' || j == 'stok habis: $namaLower';
+      }
+      return false;
     }
 
     if (notifBaru == null) {
@@ -257,7 +260,11 @@ class NotifikasiStore {
       if (n.id == 'exp_item_$barangId' || n.id.startsWith('exp_${barangId}_')) {
         return true;
       }
-      return n.judul.trim().toLowerCase() == 'peringatan kedaluwarsa: $namaLower';
+      // Hanya fallback cocokkan judul pada notifikasi legacy tanpa ID batch
+      if (!n.id.startsWith('exp_item_') && !n.id.startsWith('exp_')) {
+        return n.judul.trim().toLowerCase() == 'peringatan kedaluwarsa: $namaLower';
+      }
+      return false;
     }
 
     if (notifBaru == null) {

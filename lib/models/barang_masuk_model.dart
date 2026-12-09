@@ -19,6 +19,7 @@ class BarangMasukItem {
   final String satuan;
   final int hargaBeli;
   final int? hargaJual;
+  final DateTime? tglKedaluwarsa;
 
   BarangMasukItem({
     required this.barangId,
@@ -27,6 +28,7 @@ class BarangMasukItem {
     this.satuan = 'pcs',
     required this.hargaBeli,
     this.hargaJual,
+    this.tglKedaluwarsa,
   });
 
   int get subtotal => jumlah * hargaBeli;
@@ -39,10 +41,13 @@ class BarangMasukItem {
       'satuan': satuan,
       'harga_beli': hargaBeli,
       'harga_jual': hargaJual,
+      if (tglKedaluwarsa != null)
+        'tgl_kedaluwarsa': tglKedaluwarsa!.toIso8601String().split('T')[0],
     };
   }
 
   factory BarangMasukItem.fromMap(Map<String, dynamic> map) {
+    final rawExp = map['tgl_kedaluwarsa'] ?? map['tanggal_kedaluwarsa'];
     return BarangMasukItem(
       barangId: (map['barang_id'] ?? '').toString(),
       namaBarang: (map['nama_barang'] ?? '').toString(),
@@ -50,6 +55,9 @@ class BarangMasukItem {
       satuan: (map['satuan'] ?? 'pcs').toString(),
       hargaBeli: (map['harga_beli'] as num?)?.toInt() ?? 0,
       hargaJual: (map['harga_jual'] as num?)?.toInt(),
+      tglKedaluwarsa: rawExp != null && rawExp.toString().trim().isNotEmpty
+          ? DateTime.tryParse(rawExp.toString())
+          : null,
     );
   }
 }
@@ -291,20 +299,71 @@ class BarangMasukStore {
     simpanKeLocalStorage();
     _upsertCloud(model);
 
-    // Otomatis update / sinkronisasi stok di BarangStore
+    // Otomatis update / sinkronisasi stok di BarangStore (mendukung multi-batch kedaluwarsa)
+    int seq = 0;
     for (var item in model.items) {
-      final index = BarangStore.instance.semua.indexWhere((b) =>
+      seq++;
+      final matches = BarangStore.instance.semua.where((b) =>
           b.id == item.barangId ||
-          b.nama.trim().toLowerCase() == item.namaBarang.trim().toLowerCase());
-      if (index != -1) {
-        final existing = BarangStore.instance.semua[index];
-        existing.stok += item.jumlah;
-        BarangStore.instance.ubahBarangAsync(existing);
+          (b.nama.trim().toLowerCase() ==
+                  item.namaBarang.trim().toLowerCase() &&
+              b.isTitipan == model.isTitipan)).toList();
+
+      if (matches.isNotEmpty) {
+        final acuan = matches.first;
+        if (item.tglKedaluwarsa != null) {
+          final incomingExpKey = BarangStore.expKey(item.tglKedaluwarsa);
+          final sameExpIdx = matches.indexWhere(
+            (b) => BarangStore.expKey(b.tglKedaluwarsa) == incomingExpKey,
+          );
+          if (sameExpIdx != -1) {
+            final target = matches[sameExpIdx];
+            target.stok += item.jumlah;
+            if (item.hargaBeli > 0) target.hargaBeli = item.hargaBeli;
+            if (item.hargaJual != null && item.hargaJual! > 0) {
+              target.hargaJual = item.hargaJual!;
+            }
+            BarangStore.instance.ubahBarangAsync(target);
+          } else if (matches.length == 1 &&
+              acuan.tglKedaluwarsa == null &&
+              acuan.stok <= 0) {
+            acuan.stok = item.jumlah;
+            acuan.tglKedaluwarsa = item.tglKedaluwarsa;
+            if (item.hargaBeli > 0) acuan.hargaBeli = item.hargaBeli;
+            if (item.hargaJual != null && item.hargaJual! > 0) {
+              acuan.hargaJual = item.hargaJual!;
+            }
+            BarangStore.instance.ubahBarangAsync(acuan);
+          } else {
+            // Tanggal kedaluwarsa pasokan baru berbeda dari batch lama -> buat batch FEFO baru
+            final newBatch = BarangModel(
+              id: 'BM-BATCH-${DateTime.now().millisecondsSinceEpoch}-$seq',
+              nama: acuan.nama,
+              barcode: acuan.barcode,
+              kategori: acuan.kategori,
+              hargaBeli: item.hargaBeli > 0 ? item.hargaBeli : acuan.hargaBeli,
+              hargaJual: (item.hargaJual != null && item.hargaJual! > 0)
+                  ? item.hargaJual!
+                  : acuan.hargaJual,
+              stok: item.jumlah,
+              batasMin: acuan.batasMin,
+              satuan: item.satuan.isNotEmpty ? item.satuan : acuan.satuan,
+              isTitipan: model.isTitipan,
+              namaPemasok: model.namaPemasok,
+              tglKedaluwarsa: item.tglKedaluwarsa,
+              fotoPath: acuan.fotoPath,
+            );
+            BarangStore.instance.tambahBarangAsync(newBatch);
+          }
+        } else {
+          acuan.stok += item.jumlah;
+          BarangStore.instance.ubahBarangAsync(acuan);
+        }
       } else {
         final newBarang = BarangModel(
           id: item.barangId.isNotEmpty
               ? item.barangId
-              : 'BM-AUTO-${DateTime.now().millisecondsSinceEpoch}',
+              : 'BM-AUTO-${DateTime.now().millisecondsSinceEpoch}-$seq',
           nama: item.namaBarang,
           barcode: '',
           kategori: model.isTitipan ? 'Makanan' : 'Sembako',
@@ -315,9 +374,10 @@ class BarangMasukStore {
           satuan: item.satuan,
           isTitipan: model.isTitipan,
           namaPemasok: model.namaPemasok,
-          tglKedaluwarsa: model.isTitipan
-              ? DateTime.now().add(const Duration(days: 2))
-              : null,
+          tglKedaluwarsa: item.tglKedaluwarsa ??
+              (model.isTitipan
+                  ? DateTime.now().add(const Duration(days: 2))
+                  : null),
         );
         BarangStore.instance.tambahBarangAsync(newBarang);
       }

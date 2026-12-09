@@ -83,7 +83,9 @@ class _CatatKasbonScreenState extends State<CatatKasbonScreen> {
                       return ListTile(
                         title: Text(b.nama, style: GoogleFonts.inter(fontWeight: FontWeight.w600)),
                         subtitle: Text(
-                          '${SimwarFormatter.rupiah(b.hargaJual)} · Sisa stok: ${b.stok} ${b.satuan}',
+                          b.tglKedaluwarsa != null
+                              ? '${SimwarFormatter.rupiah(b.hargaJual)} · Sisa: ${b.stok} ${b.satuan} · Exp ${SimwarFormatter.tanggalPendek(b.tglKedaluwarsa!)}'
+                              : '${SimwarFormatter.rupiah(b.hargaJual)} · Sisa stok: ${b.stok} ${b.satuan}',
                           style: GoogleFonts.inter(
                             fontSize: 12,
                             color: habis ? const Color(0xFFC8401E) : _abuTeks,

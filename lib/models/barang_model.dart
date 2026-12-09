@@ -34,12 +34,19 @@ String _idToKategori(dynamic idKategori) {
   }
 }
 
-/// SIMWAR — Model Data Barang & Stok Warung
+DateTime? _parseNullableDate(dynamic raw) {
+  if (raw == null) return null;
+  final s = raw.toString().trim();
+  if (s.isEmpty || s.toLowerCase() == 'null') return null;
+  return DateTime.tryParse(s);
+}
+
+/// SIMWAR — Model Data Barang & Stok Warung (Mendukung Multi-Batch Kedaluwarsa FEFO)
 class BarangModel {
   String id;
   String nama;
   String barcode;
-  String kategori; // 'Makanan', 'Minuman', 'Sembako', 'Alat mandi', 'Skincare', 'Lainnya'
+  String kategori; // 'Makanan', 'Minuman', 'Sembako', 'Rokok', 'Alat mandi', 'Skincare', 'Lainnya'
   int hargaBeli;
   int hargaJual;
   int stok;
@@ -75,23 +82,35 @@ class BarangModel {
       kat = _idToKategori(map['id_kategori']);
     }
 
+    final parsedExp = _parseNullableDate(
+      map['tgl_kedaluwarsa'] ??
+          map['tanggal_kedaluwarsa'] ??
+          map['tglKedaluwarsa'],
+    );
+
+    final parsedBatasMin = (map['batas_min'] as num?)?.toInt() ??
+        (map['stok_minimum'] as num?)?.toInt() ??
+        (map['batasMin'] as num?)?.toInt() ??
+        10;
+
     return BarangModel(
       id: (map['id_barang'] ?? map['id'] ?? '').toString(),
       nama: (map['nama_barang'] ?? map['nama'] ?? '').toString(),
       barcode: (map['barcode'] ?? '').toString(),
       kategori: kat,
-      hargaBeli: (map['harga_beli'] as num?)?.toInt() ?? (map['hargaBeli'] as num?)?.toInt() ?? 0,
-      hargaJual: (map['harga_jual'] as num?)?.toInt() ?? (map['hargaJual'] as num?)?.toInt() ?? 0,
+      hargaBeli: (map['harga_beli'] as num?)?.toInt() ??
+          (map['hargaBeli'] as num?)?.toInt() ??
+          0,
+      hargaJual: (map['harga_jual'] as num?)?.toInt() ??
+          (map['hargaJual'] as num?)?.toInt() ??
+          0,
       stok: (map['stok'] as num?)?.toInt() ?? 0,
-      batasMin: (map['stok_minimum'] as num?)?.toInt() ?? (map['batasMin'] as num?)?.toInt() ?? 10,
+      batasMin: parsedBatasMin,
       satuan: (map['satuan'] ?? 'pcs').toString(),
       isTitipan: map['is_titipan'] == true || map['isTitipan'] == true,
-      tglKedaluwarsa: map['tanggal_kedaluwarsa'] != null
-          ? DateTime.tryParse(map['tanggal_kedaluwarsa'].toString())
-          : (map['tglKedaluwarsa'] != null
-              ? DateTime.tryParse(map['tglKedaluwarsa'].toString())
-              : null),
-      namaPemasok: map['nama_pemasok']?.toString() ?? map['namaPemasok']?.toString(),
+      tglKedaluwarsa: parsedExp,
+      namaPemasok:
+          map['nama_pemasok']?.toString() ?? map['namaPemasok']?.toString(),
       fotoPath: map['foto_data']?.toString() ??
           map['foto_path']?.toString() ??
           map['fotoPath']?.toString(),
@@ -99,6 +118,9 @@ class BarangModel {
   }
 
   Map<String, dynamic> toMap() {
+    final expIso = tglKedaluwarsa != null
+        ? '${tglKedaluwarsa!.year.toString().padLeft(4, '0')}-${tglKedaluwarsa!.month.toString().padLeft(2, '0')}-${tglKedaluwarsa!.day.toString().padLeft(2, '0')}'
+        : null;
     return {
       'id': id,
       'id_barang': id,
@@ -109,17 +131,21 @@ class BarangModel {
       'harga_beli': hargaBeli,
       'harga_jual': hargaJual,
       'stok': stok,
+      'batas_min': batasMin,
       'stok_minimum': batasMin,
       'satuan': satuan,
       'is_titipan': isTitipan,
-      if (tglKedaluwarsa != null)
-        'tanggal_kedaluwarsa': tglKedaluwarsa!.toIso8601String().split('T')[0],
+      'tgl_kedaluwarsa': expIso,
+      if (expIso != null) 'tanggal_kedaluwarsa': expIso,
       if (namaPemasok != null) 'nama_pemasok': namaPemasok,
       if (fotoPath != null) 'foto_path': fotoPath,
     };
   }
 
   Map<String, dynamic> toCloudRow(String ownerPhone) {
+    final expIso = tglKedaluwarsa != null
+        ? '${tglKedaluwarsa!.year.toString().padLeft(4, '0')}-${tglKedaluwarsa!.month.toString().padLeft(2, '0')}-${tglKedaluwarsa!.day.toString().padLeft(2, '0')}'
+        : null;
     return {
       'id': id,
       'owner_phone': ownerPhone,
@@ -131,8 +157,7 @@ class BarangModel {
       'stok': stok,
       'batas_min': batasMin,
       'satuan': satuan,
-      'tgl_kedaluwarsa':
-          tglKedaluwarsa?.toIso8601String().split('T')[0],
+      'tgl_kedaluwarsa': expIso,
       'is_titipan': isTitipan,
       'nama_pemasok': namaPemasok,
       'foto_data': fotoPath,
@@ -155,8 +180,10 @@ class BarangModel {
     return expDay.difference(today).inDays;
   }
 
-  bool get isHampirKedaluwarsa => sisaHariKedaluwarsa <= 30;
-  bool get isLewatKedaluwarsa => sisaHariKedaluwarsa < 0;
+  bool get isHampirKedaluwarsa =>
+      tglKedaluwarsa != null && sisaHariKedaluwarsa <= 30;
+  bool get isLewatKedaluwarsa =>
+      tglKedaluwarsa != null && sisaHariKedaluwarsa < 0;
 }
 
 /// Store katalog barang warung dengan dual-persistence (SharedPreferences Offline + Supabase Cloud)
@@ -165,13 +192,26 @@ class BarangStore {
   factory BarangStore() => instance;
   BarangStore._internal();
 
-  static String get _keyLocalBarang => StorageScope.key('simwar_katalog_barang_v2');
-  static String get _keyOwnedIds => StorageScope.key('simwar_owned_barang_ids_v2');
+  static String get _keyLocalBarang =>
+      StorageScope.key('simwar_katalog_barang_v2');
+  static String get _keyOwnedIds =>
+      StorageScope.key('simwar_owned_barang_ids_v2');
   final List<BarangModel> _list = [];
   final Set<String> _ownedSupabaseIds = {};
+  final Map<String, BarangModel> _pendingUpserts = {};
+  final Set<String> _pendingDeletes = {};
   bool _isLocalLoaded = false;
   Future<void>? _loadFuture;
   Future<bool>? _syncFuture;
+
+  static String expKey(DateTime? d) {
+    if (d == null) return '';
+    return '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+  }
+
+  static String productGroupKey(BarangModel b) {
+    return '${b.nama.trim().toLowerCase()}|${b.barcode.trim().toLowerCase()}|${b.isTitipan}';
+  }
 
   Future<void> _upsertCloudBarang(BarangModel barang) async {
     final scope = StorageScope.activeScope;
@@ -202,14 +242,11 @@ class BarangStore {
   void resetInMemory() {
     _list.clear();
     _ownedSupabaseIds.clear();
+    _pendingUpserts.clear();
+    _pendingDeletes.clear();
     _isLocalLoaded = false;
     _loadFuture = null;
     _syncFuture = null;
-  }
-
-  static String _expKey(DateTime? d) {
-    if (d == null) return '';
-    return '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
   }
 
   List<BarangModel> _deduplicateItems(List<BarangModel> items) {
@@ -220,7 +257,6 @@ class BarangStore {
     for (final b in items) {
       final cleanId = b.id.trim();
       if (cleanId.isNotEmpty && seenIds.contains(cleanId)) {
-        // Gabungkan fotoPath jika salinan lama punya foto
         final existing = result.firstWhere((x) => x.id.trim() == cleanId);
         if ((existing.fotoPath == null || existing.fotoPath!.isEmpty) &&
             b.fotoPath != null &&
@@ -230,10 +266,10 @@ class BarangStore {
         continue;
       }
 
-      // Sertakan tanggal kedaluwarsa agar produk dengan barcode sama namun beda
+      // Sertakan tanggal kedaluwarsa agar produk dengan barcode/nama sama namun beda
       // tanggal kedaluwarsa (multi-batch FEFO) tetap tersimpan terpisah.
       final cloneKey =
-          '${b.nama.trim().toLowerCase()}|${b.barcode.trim().toLowerCase()}|${b.isTitipan}|${_expKey(b.tglKedaluwarsa)}';
+          '${b.nama.trim().toLowerCase()}|${b.barcode.trim().toLowerCase()}|${b.isTitipan}|${expKey(b.tglKedaluwarsa)}';
       if (seenClones.containsKey(cloneKey)) {
         final existing = seenClones[cloneKey]!;
         if ((existing.fotoPath == null || existing.fotoPath!.isEmpty) &&
@@ -241,8 +277,8 @@ class BarangStore {
             b.fotoPath!.isNotEmpty) {
           existing.fotoPath = b.fotoPath;
         }
-        // Utamakan ID numerik Supabase jika salah satu salinan sudah tersinkron
-        if (int.tryParse(existing.id) == null && int.tryParse(cleanId) != null) {
+        if (int.tryParse(existing.id) == null &&
+            int.tryParse(cleanId) != null) {
           existing.id = cleanId;
           seenIds.add(cleanId);
         }
@@ -260,11 +296,90 @@ class BarangStore {
 
   List<BarangModel> get semua => _list;
 
-  List<BarangModel> get stokMenipis =>
-      _list.where((b) => b.isStokMenipis).toList();
+  /// Cari seluruh batch dari produk yang sama (nama, barcode, & status titipan sama)
+  /// diurutkan secara FEFO (kedaluwarsa terdekat lebih dulu).
+  List<BarangModel> cariSemuaBatchSejenis(BarangModel acuan) {
+    final targetKey = productGroupKey(acuan);
+    final batches =
+        _list.where((b) => productGroupKey(b) == targetKey).toList();
+    batches.sort((a, b) {
+      final expA = a.tglKedaluwarsa;
+      final expB = b.tglKedaluwarsa;
+      if (expA != null && expB == null) return -1;
+      if (expA == null && expB != null) return 1;
+      if (expA != null && expB != null) {
+        final cmp = expA.compareTo(expB);
+        if (cmp != 0) return cmp;
+      }
+      return a.id.compareTo(b.id);
+    });
+    return batches;
+  }
 
-  List<BarangModel> get hampirKedaluwarsa =>
-      _list.where((b) => b.isHampirKedaluwarsa).toList();
+  /// Menghitung total stok gabungan lintas batch untuk produk yang sama.
+  int totalStokSejenis(BarangModel acuan) {
+    final targetKey = productGroupKey(acuan);
+    return _list
+        .where((b) => productGroupKey(b) == targetKey)
+        .fold<int>(0, (sum, b) => sum + b.stok);
+  }
+
+  /// Daftar barang stok menipis (diagregasi per grup produk agar produk multi-batch
+  /// tidak memicu peringatan palsu jika total stok seluruh batch masih aman,
+  /// dan tidak duplikat di daftar Stok Menipis).
+  List<BarangModel> get stokMenipis {
+    final Map<String, List<BarangModel>> groups = {};
+    for (final b in _list) {
+      groups.putIfAbsent(productGroupKey(b), () => []).add(b);
+    }
+
+    final List<BarangModel> hasil = [];
+    for (final batchList in groups.values) {
+      if (batchList.length == 1) {
+        final single = batchList.first;
+        if (single.isStokMenipis) {
+          hasil.add(single);
+        }
+      } else {
+        final primary = batchList.first;
+        final totalStok =
+            batchList.fold<int>(0, (sum, item) => sum + item.stok);
+        final batas = primary.batasMin;
+        if (totalStok <= batas) {
+          hasil.add(BarangModel(
+            id: primary.id,
+            nama: primary.nama,
+            barcode: primary.barcode,
+            kategori: primary.kategori,
+            hargaBeli: primary.hargaBeli,
+            hargaJual: primary.hargaJual,
+            stok: totalStok,
+            batasMin: batas,
+            satuan: primary.satuan,
+            tglKedaluwarsa: primary.tglKedaluwarsa,
+            isTitipan: primary.isTitipan,
+            namaPemasok: primary.namaPemasok,
+            fotoPath: primary.fotoPath,
+          ));
+        }
+      }
+    }
+    return hasil;
+  }
+
+  /// Seluruh batch yang mendekati atau sudah lewat kedaluwarsa (<= 30 hari), diurutkan FEFO.
+  List<BarangModel> get hampirKedaluwarsa {
+    final list = _list.where((b) => b.isHampirKedaluwarsa).toList();
+    list.sort((a, b) => a.sisaHariKedaluwarsa.compareTo(b.sisaHariKedaluwarsa));
+    return list;
+  }
+
+  /// Seluruh batch yang memiliki tanggal kedaluwarsa (baik lewat, <=30 hari, maupun >30 hari), diurutkan FEFO.
+  List<BarangModel> get semuaBerKedaluwarsa {
+    final list = _list.where((b) => b.tglKedaluwarsa != null).toList();
+    list.sort((a, b) => a.sisaHariKedaluwarsa.compareTo(b.sisaHariKedaluwarsa));
+    return list;
+  }
 
   BarangModel? cariById(String id) {
     if (id.isEmpty) return null;
@@ -298,16 +413,13 @@ class BarangStore {
     if (clean.isEmpty) return null;
     final lower = clean.toLowerCase();
 
-    // 1. Utamakan pencocokan berdasarkan barcode (bisa multi-batch / beda nama)
     List<BarangModel> matches = _list
         .where((b) => b.barcode.trim().isNotEmpty && b.barcode.trim() == clean)
         .toList();
 
-    // 2. Jika tidak ada barcode yang cocok, cocokkan berdasarkan nama barang
     if (matches.isEmpty) {
-      matches = _list
-          .where((b) => b.nama.trim().toLowerCase() == lower)
-          .toList();
+      matches =
+          _list.where((b) => b.nama.trim().toLowerCase() == lower).toList();
     }
     if (matches.isEmpty) return null;
 
@@ -315,16 +427,14 @@ class BarangStore {
         b.stok - (qtyDiKeranjangById[b.id] ?? 0);
 
     int compareBatch(BarangModel a, BarangModel b) {
-      // Prioritas 1: Yang punya tanggal kedaluwarsa didahulukan daripada yang tanpa tanggal
       final expA = a.tglKedaluwarsa;
       final expB = b.tglKedaluwarsa;
       if (expA != null && expB == null) return -1;
       if (expA == null && expB != null) return 1;
       if (expA != null && expB != null) {
         final cmpExp = expA.compareTo(expB);
-        if (cmpExp != 0) return cmpExp; // Kedaluwarsa paling dekat diambil duluan
+        if (cmpExp != 0) return cmpExp;
       }
-      // Prioritas 2: Stok sisa paling sedikit diambil duluan agar batch lama cepat habis
       return sisaTersedia(a).compareTo(sisaTersedia(b));
     }
 
@@ -334,8 +444,6 @@ class BarangStore {
       return available.first;
     }
 
-    // Jika semua batch habis / sudah penuh di keranjang, kembalikan batch prioritas pertama
-    // agar Kasir bisa menampilkan pesan peringatan stok habis yang tepat.
     matches.sort(compareBatch);
     return matches.first;
   }
@@ -403,7 +511,6 @@ class BarangStore {
         ..addAll(deduped);
       _isLocalLoaded = true;
 
-      // Jika ditemukan data duplikat lama di storage, langsung bersihkan permanen
       if (deduped.length != rawLoaded.length) {
         await simpanKeLocalStorage();
       }
@@ -414,17 +521,20 @@ class BarangStore {
 
   // ── 2. Operasi Data (Tambah, Ubah, Hapus, Kurang Stok) ─────────────────────
   void tambahBarang(BarangModel barang) {
-    final newExp = _expKey(barang.tglKedaluwarsa);
+    final newExp = expKey(barang.tglKedaluwarsa);
     final existingIdx = _list.indexWhere((b) =>
         (barang.id.isNotEmpty && b.id == barang.id) ||
         (b.nama.trim().toLowerCase() == barang.nama.trim().toLowerCase() &&
             b.barcode.trim().toLowerCase() ==
                 barang.barcode.trim().toLowerCase() &&
             b.isTitipan == barang.isTitipan &&
-            _expKey(b.tglKedaluwarsa) == newExp));
+            expKey(b.tglKedaluwarsa) == newExp));
     if (existingIdx != -1) {
       final oldId = _list[existingIdx].id;
       if (int.tryParse(oldId) != null && int.tryParse(barang.id) == null) {
+        barang.id = oldId;
+      } else if (oldId.isNotEmpty && barang.id != oldId) {
+        // Pertahankan ID existing jika batch (nama+barcode+exp) identik
         barang.id = oldId;
       }
       _list[existingIdx] = barang;
@@ -435,51 +545,74 @@ class BarangStore {
   }
 
   Future<void> tambahBarangAsync(BarangModel barang) async {
-    // 1. Simpan lokal instan agar UI & offline langsung tersimpan
+    // Cek apakah sudah ada batch saudara untuk produk ini sebelum tambah
+    final hasSiblingBatch = _list.any(
+      (b) => b.id != barang.id && productGroupKey(b) == productGroupKey(barang),
+    );
+
+    // 1. Simpan lokal instan
     tambahBarang(barang);
+    final initialId = barang.id;
+    _pendingUpserts[initialId] = barang;
 
-    // 2. Simpan ke Supabase Cloud
     try {
-      final client = Supabase.instance.client;
-      final idKat = _kategoriToId(barang.kategori);
+      // 2. Untuk batch pertama produk baru, sinkron juga ke tabel legacy `barang`
+      //    (batch ke-2 dst cukup langsung disimpan sebagai batch mandiri di `simwar_barang`
+      //    agar tidak tertahan constraint unique barcode di tabel legacy `barang`).
+      if (!hasSiblingBatch && int.tryParse(barang.id) == null) {
+        try {
+          final client = Supabase.instance.client;
+          final idKat = _kategoriToId(barang.kategori);
 
-      final res = await client.from('barang').insert({
-        'id_kategori': idKat,
-        'nama_barang': barang.nama,
-        'barcode': barang.barcode.isNotEmpty ? barang.barcode : '',
-        'harga_beli': barang.hargaBeli,
-        'harga_jual': barang.hargaJual,
-        'stok_minimum': barang.batasMin,
-        'hari_peringatan': 30,
-      }).select().maybeSingle();
+          final res = await client
+              .from('barang')
+              .insert({
+                'id_kategori': idKat,
+                'nama_barang': barang.nama,
+                'barcode': barang.barcode.isNotEmpty ? barang.barcode : '',
+                'harga_beli': barang.hargaBeli,
+                'harga_jual': barang.hargaJual,
+                'stok_minimum': barang.batasMin,
+                'hari_peringatan': 30,
+              })
+              .select()
+              .maybeSingle();
 
-      if (res != null) {
-        final rawId = res['id_barang'];
-        final numId = rawId != null ? int.tryParse(rawId.toString()) : null;
+          if (res != null) {
+            final rawId = res['id_barang'];
+            final numId = rawId != null ? int.tryParse(rawId.toString()) : null;
 
-        if (numId != null) {
-          // Update ID lokal barang dengan ID resmi Supabase & catat sebagai milik akun aktif
-          barang.id = numId.toString();
-          _ownedSupabaseIds.add(barang.id);
-          await simpanKeLocalStorage();
+            if (numId != null) {
+              barang.id = numId.toString();
+              _pendingUpserts[barang.id] = barang;
+              _ownedSupabaseIds.add(barang.id);
+              await simpanKeLocalStorage();
 
-          // Simpan batch stok ke tabel kelompok_kedaluwarsa
-          final tglMasuk = DateTime.now().toIso8601String().split('T')[0];
-          await client.from('kelompok_kedaluwarsa').insert({
-            'id_barang': numId,
-            'tanggal_masuk': tglMasuk,
-            if (barang.tglKedaluwarsa != null)
-              'tanggal_kedaluwarsa':
-                  barang.tglKedaluwarsa!.toIso8601String().split('T')[0],
-            'jumlah_stok': barang.stok,
-          });
+              final tglMasuk = DateTime.now().toIso8601String().split('T')[0];
+              await client.from('kelompok_kedaluwarsa').insert({
+                'id_barang': numId,
+                'tanggal_masuk': tglMasuk,
+                if (barang.tglKedaluwarsa != null)
+                  'tanggal_kedaluwarsa':
+                      barang.tglKedaluwarsa!.toIso8601String().split('T')[0],
+                'jumlah_stok': barang.stok,
+              });
+            }
+          }
+        } catch (e) {
+          debugPrint('Sync tabel legacy barang dilewati (simwar_barang tetap aktif): $e');
         }
       }
-    } catch (e) {
-      debugPrint('Gagal simpan barang ke Supabase (Data tetap aman di lokal): $e');
-    }
 
-    await _upsertCloudBarang(barang);
+      // 3. Simpan ke tabel utama multi-tenant Full Online `simwar_barang`
+      await _upsertCloudBarang(barang);
+      if (initialId != barang.id) {
+        await _deleteCloudBarang(initialId);
+      }
+    } finally {
+      _pendingUpserts.remove(initialId);
+      _pendingUpserts.remove(barang.id);
+    }
   }
 
   void ubahBarang(BarangModel barang) {
@@ -499,48 +632,57 @@ class BarangStore {
 
   Future<void> ubahBarangAsync(BarangModel barang) async {
     ubahBarang(barang);
+    _pendingUpserts[barang.id] = barang;
 
     try {
-      final client = Supabase.instance.client;
-      final numId = int.tryParse(barang.id);
-      final idKat = _kategoriToId(barang.kategori);
+      // 1. Utamakan update instan ke tabel utama Full Online `simwar_barang`
+      await _upsertCloudBarang(barang);
 
-      if (numId != null) {
-        await client.from('barang').update({
-          'id_kategori': idKat,
-          'nama_barang': barang.nama,
-          'barcode': barang.barcode.isNotEmpty ? barang.barcode : '',
-          'harga_beli': barang.hargaBeli,
-          'harga_jual': barang.hargaJual,
-          'stok_minimum': barang.batasMin,
-        }).eq('id_barang', numId);
+      // 2. Sinkron best-effort ke tabel legacy `barang` & `kelompok_kedaluwarsa`
+      try {
+        final client = Supabase.instance.client;
+        final numId = int.tryParse(barang.id);
+        final idKat = _kategoriToId(barang.kategori);
 
-        // Update stok di kelompok_kedaluwarsa
-        final batches = await client.from('kelompok_kedaluwarsa').select().eq('id_barang', numId);
-        if (batches.isNotEmpty) {
-          final firstBatchId = batches[0]['id_batch'];
-          await client.from('kelompok_kedaluwarsa').update({
-            'jumlah_stok': barang.stok,
-            if (barang.tglKedaluwarsa != null)
-              'tanggal_kedaluwarsa': barang.tglKedaluwarsa!.toIso8601String().split('T')[0],
-          }).eq('id_batch', firstBatchId);
-        } else {
-          final tglMasuk = DateTime.now().toIso8601String().split('T')[0];
-          await client.from('kelompok_kedaluwarsa').insert({
-            'id_barang': numId,
-            'tanggal_masuk': tglMasuk,
-            if (barang.tglKedaluwarsa != null)
-              'tanggal_kedaluwarsa':
-                  barang.tglKedaluwarsa!.toIso8601String().split('T')[0],
-            'jumlah_stok': barang.stok,
-          });
+        if (numId != null) {
+          await client.from('barang').update({
+            'id_kategori': idKat,
+            'nama_barang': barang.nama,
+            'barcode': barang.barcode.isNotEmpty ? barang.barcode : '',
+            'harga_beli': barang.hargaBeli,
+            'harga_jual': barang.hargaJual,
+            'stok_minimum': barang.batasMin,
+          }).eq('id_barang', numId);
+
+          final expIso = barang.tglKedaluwarsa != null
+              ? '${barang.tglKedaluwarsa!.year.toString().padLeft(4, '0')}-${barang.tglKedaluwarsa!.month.toString().padLeft(2, '0')}-${barang.tglKedaluwarsa!.day.toString().padLeft(2, '0')}'
+              : null;
+          final batches = await client
+              .from('kelompok_kedaluwarsa')
+              .select()
+              .eq('id_barang', numId);
+          if (batches.isNotEmpty) {
+            final firstBatchId = batches[0]['id_batch'];
+            await client.from('kelompok_kedaluwarsa').update({
+              'jumlah_stok': barang.stok,
+              'tanggal_kedaluwarsa': expIso,
+            }).eq('id_batch', firstBatchId);
+          } else {
+            final tglMasuk = DateTime.now().toIso8601String().split('T')[0];
+            await client.from('kelompok_kedaluwarsa').insert({
+              'id_barang': numId,
+              'tanggal_masuk': tglMasuk,
+              'tanggal_kedaluwarsa': expIso,
+              'jumlah_stok': barang.stok,
+            });
+          }
         }
+      } catch (e) {
+        debugPrint('Sync ubah tabel legacy dilewati: $e');
       }
-    } catch (e) {
-      debugPrint('Gagal ubah barang di Supabase: $e');
+    } finally {
+      _pendingUpserts.remove(barang.id);
     }
-
-    await _upsertCloudBarang(barang);
   }
 
   void hapusBarang(String id) {
@@ -551,21 +693,28 @@ class BarangStore {
 
   Future<void> hapusBarangAsync(String id) async {
     hapusBarang(id);
+    _pendingDeletes.add(id);
 
     try {
-      final client = Supabase.instance.client;
-      final numId = int.tryParse(id);
-      if (numId != null) {
-        try {
-          await client.from('kelompok_kedaluwarsa').delete().eq('id_barang', numId);
-        } catch (_) {}
-        await client.from('barang').delete().eq('id_barang', numId);
+      await _deleteCloudBarang(id);
+      try {
+        final client = Supabase.instance.client;
+        final numId = int.tryParse(id);
+        if (numId != null) {
+          try {
+            await client
+                .from('kelompok_kedaluwarsa')
+                .delete()
+                .eq('id_barang', numId);
+          } catch (_) {}
+          await client.from('barang').delete().eq('id_barang', numId);
+        }
+      } catch (e) {
+        debugPrint('Gagal hapus barang legacy di Supabase: $e');
       }
-    } catch (e) {
-      debugPrint('Gagal hapus barang di Supabase: $e');
+    } finally {
+      _pendingDeletes.remove(id);
     }
-
-    await _deleteCloudBarang(id);
   }
 
   void tambahStok(String id, String nama, int jumlah) {
@@ -578,30 +727,39 @@ class BarangStore {
 
   Future<void> tambahStokAsync(String id, String nama, int jumlah) async {
     tambahStok(id, nama, jumlah);
-    try {
-      final target = cariById(id) ?? cari(nama);
-      final client = Supabase.instance.client;
-      final numId = int.tryParse(target?.id ?? id);
-      if (numId != null && target != null) {
-        final batches = await client
-            .from('kelompok_kedaluwarsa')
-            .select()
-            .eq('id_barang', numId);
-        if (batches.isNotEmpty) {
-          final bId = batches[0]['id_batch'];
-          final currentStok = (batches[0]['jumlah_stok'] as num?)?.toInt() ?? 0;
-          await client
-              .from('kelompok_kedaluwarsa')
-              .update({'jumlah_stok': currentStok + jumlah})
-              .eq('id_batch', bId);
-        }
-      }
-    } catch (e) {
-      debugPrint('Gagal kembalikan stok di Supabase: $e');
-    }
     final targetAfter = cariById(id) ?? cari(nama);
     if (targetAfter != null) {
-      await _upsertCloudBarang(targetAfter);
+      _pendingUpserts[targetAfter.id] = targetAfter;
+    }
+    try {
+      if (targetAfter != null) {
+        await _upsertCloudBarang(targetAfter);
+      }
+      try {
+        final client = Supabase.instance.client;
+        final numId = int.tryParse(targetAfter?.id ?? id);
+        if (numId != null && targetAfter != null) {
+          final batches = await client
+              .from('kelompok_kedaluwarsa')
+              .select()
+              .eq('id_barang', numId);
+          if (batches.isNotEmpty) {
+            final bId = batches[0]['id_batch'];
+            final currentStok =
+                (batches[0]['jumlah_stok'] as num?)?.toInt() ?? 0;
+            await client
+                .from('kelompok_kedaluwarsa')
+                .update({'jumlah_stok': currentStok + jumlah})
+                .eq('id_batch', bId);
+          }
+        }
+      } catch (e) {
+        debugPrint('Gagal kembalikan stok legacy di Supabase: $e');
+      }
+    } finally {
+      if (targetAfter != null) {
+        _pendingUpserts.remove(targetAfter.id);
+      }
     }
   }
 
@@ -621,38 +779,46 @@ class BarangStore {
 
   Future<void> kurangiStokAsync(String id, String nama, int jumlah) async {
     kurangiStok(id, nama, jumlah);
-
-    try {
-      final target = cariById(id) ?? cari(nama);
-      final client = Supabase.instance.client;
-      final numId = int.tryParse(target?.id ?? id);
-      if (numId != null) {
-        final batches = await client
-            .from('kelompok_kedaluwarsa')
-            .select()
-            .eq('id_barang', numId)
-            .order('tanggal_kedaluwarsa', ascending: true);
-
-        int sisaKurang = jumlah;
-        for (var batch in batches) {
-          if (sisaKurang <= 0) break;
-          final bId = batch['id_batch'];
-          final currentStok = (batch['jumlah_stok'] as num?)?.toInt() ?? 0;
-          final potong = currentStok >= sisaKurang ? sisaKurang : currentStok;
-          final newBatchStok = currentStok - potong;
-          sisaKurang -= potong;
-          await client
-              .from('kelompok_kedaluwarsa')
-              .update({'jumlah_stok': newBatchStok})
-              .eq('id_batch', bId);
-        }
-      }
-    } catch (e) {
-      debugPrint('Gagal kurangi stok di Supabase: $e');
-    }
     final targetAfter = cariById(id) ?? cari(nama);
     if (targetAfter != null) {
-      await _upsertCloudBarang(targetAfter);
+      _pendingUpserts[targetAfter.id] = targetAfter;
+    }
+
+    try {
+      if (targetAfter != null) {
+        await _upsertCloudBarang(targetAfter);
+      }
+      try {
+        final client = Supabase.instance.client;
+        final numId = int.tryParse(targetAfter?.id ?? id);
+        if (numId != null) {
+          final batches = await client
+              .from('kelompok_kedaluwarsa')
+              .select()
+              .eq('id_barang', numId)
+              .order('tanggal_kedaluwarsa', ascending: true);
+
+          int sisaKurang = jumlah;
+          for (var batch in batches) {
+            if (sisaKurang <= 0) break;
+            final bId = batch['id_batch'];
+            final currentStok = (batch['jumlah_stok'] as num?)?.toInt() ?? 0;
+            final potong = currentStok >= sisaKurang ? sisaKurang : currentStok;
+            final newBatchStok = currentStok - potong;
+            sisaKurang -= potong;
+            await client
+                .from('kelompok_kedaluwarsa')
+                .update({'jumlah_stok': newBatchStok})
+                .eq('id_batch', bId);
+          }
+        }
+      } catch (e) {
+        debugPrint('Gagal kurangi stok legacy di Supabase: $e');
+      }
+    } finally {
+      if (targetAfter != null) {
+        _pendingUpserts.remove(targetAfter.id);
+      }
     }
   }
 
@@ -667,7 +833,6 @@ class BarangStore {
   }
 
   Future<bool> _performSinkronkanDariSupabase() async {
-    // 1. Muat lokal dulu jika belum pernah dimuat
     if (!_isLocalLoaded) {
       await muatDariLocalStorage();
     }
@@ -684,15 +849,22 @@ class BarangStore {
             .eq('owner_phone', scope)
             .order('updated_at', ascending: false);
 
-        if (rows.isNotEmpty) {
+        if (rows.isNotEmpty || _pendingUpserts.isNotEmpty) {
           final List<BarangModel> cloudItems = [];
+          // Utamakan mutasi lokal yang masih sedang berjalan (in-flight) agar tidak tertimpa SELECT lama
+          for (final pending in _pendingUpserts.values) {
+            if (!_pendingDeletes.contains(pending.id)) {
+              cloudItems.add(pending);
+            }
+          }
           for (final row in rows) {
             final model = BarangModel.fromMap(Map<String, dynamic>.from(row));
-            if (model.nama.isNotEmpty) {
-              cloudItems.add(model);
-              if (int.tryParse(model.id) != null) {
-                _ownedSupabaseIds.add(model.id);
-              }
+            if (model.nama.isEmpty) continue;
+            if (_pendingDeletes.contains(model.id)) continue;
+            if (_pendingUpserts.containsKey(model.id)) continue;
+            cloudItems.add(model);
+            if (int.tryParse(model.id) != null) {
+              _ownedSupabaseIds.add(model.id);
             }
           }
           final deduped = _deduplicateItems(cloudItems);
@@ -710,7 +882,8 @@ class BarangStore {
         }
         return true;
       } catch (e) {
-        debugPrint('Tabel simwar_barang belum aktif, pakai fallback lokal/legacy: $e');
+        debugPrint(
+            'Tabel simwar_barang belum aktif, pakai fallback lokal/legacy: $e');
       }
     }
 
@@ -759,7 +932,8 @@ class BarangStore {
           final barcode = (row['barcode'] ?? '').toString();
 
           final int calculatedStok = numId != null ? (stokMap[numId] ?? 0) : 0;
-          final DateTime? calculatedExp = numId != null ? expiryMap[numId] : null;
+          final DateTime? calculatedExp =
+              numId != null ? expiryMap[numId] : null;
 
           final idx = _list.indexWhere((b) => b.id == strId);
 
@@ -767,7 +941,8 @@ class BarangStore {
             _list[idx].id = strId;
             _list[idx].nama = nama;
             if (barcode.isNotEmpty) _list[idx].barcode = barcode;
-            final remoteKatId = int.tryParse(row['id_kategori'].toString()) ?? 1;
+            final remoteKatId =
+                int.tryParse(row['id_kategori'].toString()) ?? 1;
             if (_kategoriToId(_list[idx].kategori) != remoteKatId) {
               _list[idx].kategori = kat;
             }
@@ -786,7 +961,8 @@ class BarangStore {
         await simpanKeLocalStorage();
       }
     } catch (e) {
-      debugPrint('Gagal sinkron data barang dari Supabase (tetap pakai data lokal): $e');
+      debugPrint(
+          'Gagal sinkron data barang dari Supabase (tetap pakai data lokal): $e');
     }
     return false;
   }

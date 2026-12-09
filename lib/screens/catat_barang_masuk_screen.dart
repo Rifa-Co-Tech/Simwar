@@ -264,6 +264,15 @@ class _CatatBarangMasukScreenState extends State<CatatBarangMasukScreen> {
                                         fontWeight: FontWeight.w600,
                                       ),
                                     ),
+                                  if (item.tglKedaluwarsa != null)
+                                    Text(
+                                      'Batch Exp: ${SimwarFormatter.tanggalPendek(item.tglKedaluwarsa!)}',
+                                      style: GoogleFonts.inter(
+                                        color: _hijauTua,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
                                 ],
                               ),
                             ),
@@ -529,6 +538,7 @@ class _CatatBarangMasukScreenState extends State<CatatBarangMasukScreen> {
     final hargaBeliCtrl = TextEditingController();
     final hargaJualCtrl = TextEditingController();
     String? selectedFromCatalogId;
+    DateTime? tglExpPasokan;
 
     showModalBottomSheet(
       context: context,
@@ -679,6 +689,78 @@ class _CatatBarangMasukScreenState extends State<CatatBarangMasukScreen> {
                         ),
                       ],
                     ),
+                    const SizedBox(height: 12),
+
+                    // Tanggal Kedaluwarsa Batch Pasokan (Opsional)
+                    InkWell(
+                      onTap: () async {
+                        final picked = await showDatePicker(
+                          context: ctx,
+                          initialDate: tglExpPasokan ??
+                              DateTime.now().add(const Duration(days: 180)),
+                          firstDate: DateTime(2020, 1, 1),
+                          lastDate:
+                              DateTime.now().add(const Duration(days: 365 * 10)),
+                        );
+                        if (picked != null) {
+                          setModalState(() {
+                            tglExpPasokan = DateTime(
+                              picked.year,
+                              picked.month,
+                              picked.day,
+                            );
+                          });
+                        }
+                      },
+                      borderRadius: BorderRadius.circular(10),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 12,
+                        ),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: tglExpPasokan != null
+                                ? _hijauAksi
+                                : Colors.grey.shade400,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.calendar_today_outlined,
+                              size: 18,
+                              color: _hijauAksi,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                tglExpPasokan != null
+                                    ? 'Kedaluwarsa Batch: ${SimwarFormatter.tanggalPendek(tglExpPasokan!)}'
+                                    : 'Tanggal Kedaluwarsa Batch Baru (Opsional)',
+                                style: GoogleFonts.inter(
+                                  fontSize: 13,
+                                  fontWeight: tglExpPasokan != null
+                                      ? FontWeight.w600
+                                      : FontWeight.w400,
+                                  color: tglExpPasokan != null
+                                      ? _hijauTua
+                                      : _abuTeks,
+                                ),
+                              ),
+                            ),
+                            if (tglExpPasokan != null)
+                              GestureDetector(
+                                onTap: () => setModalState(
+                                  () => tglExpPasokan = null,
+                                ),
+                                child: const Icon(Icons.close, size: 16),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
                     const SizedBox(height: 20),
 
                     SizedBox(
@@ -705,6 +787,7 @@ class _CatatBarangMasukScreenState extends State<CatatBarangMasukScreen> {
                                 satuan: satuanCtrl.text.trim(),
                                 hargaBeli: beli,
                                 hargaJual: jual,
+                                tglKedaluwarsa: tglExpPasokan,
                               ),
                             );
                           });

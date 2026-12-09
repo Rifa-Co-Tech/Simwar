@@ -12,7 +12,23 @@ import '../utils/formatters.dart';
 import '../widgets/produk_image_widget.dart';
 import '../widgets/scanner_modal.dart';
 
-/// SIMWAR — Tambah & Ubah Barang (Pemilik & Penjaga)
+class _BatchFormEntry {
+  String? existingId;
+  final TextEditingController stokCtrl;
+  DateTime? tglKedaluwarsa;
+
+  _BatchFormEntry({
+    this.existingId,
+    String initialStok = '',
+    this.tglKedaluwarsa,
+  }) : stokCtrl = TextEditingController(text: initialStok);
+
+  void dispose() {
+    stokCtrl.dispose();
+  }
+}
+
+/// SIMWAR — Tambah & Ubah Barang (Mendukung 1 atau Multi-Batch Tanggal Kedaluwarsa FEFO)
 /// Figma node: 2010:885 (Tambah) & 2010:915 (Ubah)
 class TambahBarangScreen extends StatefulWidget {
   final BarangModel? barangEdit;
@@ -36,13 +52,16 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
   static const Color _abuTeks = Color(0xFF6E7468);
   static const Color _borderGaris = Color(0xFFE4DCC3);
   static const Color _borderInput = Color(0xFFCFC7AA);
+  static const Color _merahAksen = Color(0xFFC8401E);
 
   late final TextEditingController _namaCtrl;
   late final TextEditingController _barcodeCtrl;
   late final TextEditingController _hargaBeliCtrl;
   late final TextEditingController _hargaJualCtrl;
   late final TextEditingController _batasMinCtrl;
-  late final TextEditingController _stokAwalCtrl;
+
+  final List<_BatchFormEntry> _batches = [];
+  final Set<String> _initialBatchIds = {};
 
   static const List<String> _daftarKategori = [
     'Makanan',
@@ -58,9 +77,13 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
   bool _isTitipan = false;
   bool _isSaving = false;
   bool _fotoDihapus = false;
-  DateTime? _tglKedaluwarsa;
 
   bool get _isEdit => widget.barangEdit != null;
+
+  int get _totalStokSemuaBatch => _batches.fold<int>(
+        0,
+        (sum, b) => sum + (int.tryParse(b.stokCtrl.text.trim()) ?? 0),
+      );
 
   @override
   void initState() {
@@ -69,10 +92,13 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
     final batasDefault = PengaturanStore.instance.pengaturan.batasStokDefault;
     _namaCtrl = TextEditingController(text: b?.nama ?? '');
     _barcodeCtrl = TextEditingController(text: b?.barcode ?? '');
-    _hargaBeliCtrl = TextEditingController(text: b != null ? b.hargaBeli.toString() : '');
-    _hargaJualCtrl = TextEditingController(text: b != null ? b.hargaJual.toString() : '');
-    _batasMinCtrl = TextEditingController(text: (b?.batasMin ?? batasDefault).toString());
-    _stokAwalCtrl = TextEditingController(text: b != null ? b.stok.toString() : '');
+    _hargaBeliCtrl =
+        TextEditingController(text: b != null ? b.hargaBeli.toString() : '');
+    _hargaJualCtrl =
+        TextEditingController(text: b != null ? b.hargaJual.toString() : '');
+    _batasMinCtrl =
+        TextEditingController(text: (b?.batasMin ?? batasDefault).toString());
+
     final katAwal = b?.kategori.trim() ?? 'Makanan';
     if (_daftarKategori.contains(katAwal)) {
       _kategori = katAwal;
@@ -82,9 +108,40 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
       _kategori = 'Lainnya';
     }
     _isTitipan = b?.isTitipan ?? false;
-    _tglKedaluwarsa = b?.tglKedaluwarsa;
     if (b?.fotoPath != null && b!.fotoPath!.isNotEmpty) {
       _existingFotoPath = b.fotoPath!;
+    }
+
+    if (b != null) {
+      final siblings = BarangStore.instance.cariSemuaBatchSejenis(b);
+      if (siblings.isNotEmpty) {
+        for (final s in siblings) {
+          _initialBatchIds.add(s.id);
+          _batches.add(
+            _BatchFormEntry(
+              existingId: s.id,
+              initialStok: s.stok.toString(),
+              tglKedaluwarsa: s.tglKedaluwarsa,
+            ),
+          );
+          if ((_existingFotoPath == null || _existingFotoPath!.isEmpty) &&
+              s.fotoPath != null &&
+              s.fotoPath!.isNotEmpty) {
+            _existingFotoPath = s.fotoPath!;
+          }
+        }
+      } else {
+        _initialBatchIds.add(b.id);
+        _batches.add(
+          _BatchFormEntry(
+            existingId: b.id,
+            initialStok: b.stok.toString(),
+            tglKedaluwarsa: b.tglKedaluwarsa,
+          ),
+        );
+      }
+    } else {
+      _batches.add(_BatchFormEntry(initialStok: ''));
     }
   }
 
@@ -95,7 +152,9 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
     _hargaBeliCtrl.dispose();
     _hargaJualCtrl.dispose();
     _batasMinCtrl.dispose();
-    _stokAwalCtrl.dispose();
+    for (final b in _batches) {
+      b.dispose();
+    }
     super.dispose();
   }
 
@@ -174,6 +233,55 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
     );
   }
 
+  Future<void> _pilihTanggalBatch(int index) async {
+    final current = _batches[index].tglKedaluwarsa;
+    final firstDate = DateTime(2020, 1, 1);
+    final lastDate = DateTime.now().add(const Duration(days: 365 * 10));
+    DateTime initial = current ?? DateTime.now().add(const Duration(days: 180));
+    if (initial.isBefore(firstDate)) initial = firstDate;
+    if (initial.isAfter(lastDate)) initial = lastDate;
+
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: firstDate,
+      lastDate: lastDate,
+      builder: (context, child) {
+        return Theme(
+          data: ThemeData.light().copyWith(
+            colorScheme: const ColorScheme.light(primary: _hijauAksi),
+          ),
+          child: child!,
+        );
+      },
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _batches[index].tglKedaluwarsa =
+            DateTime(picked.year, picked.month, picked.day);
+      });
+    }
+  }
+
+  void _tambahBatchBaru() {
+    setState(() {
+      _batches.add(
+        _BatchFormEntry(
+          initialStok: '1',
+          tglKedaluwarsa: null,
+        ),
+      );
+    });
+  }
+
+  void _hapusBatchRow(int index) {
+    if (_batches.length <= 1) return;
+    setState(() {
+      final removed = _batches.removeAt(index);
+      removed.dispose();
+    });
+  }
+
   void _pilihFotoBarangDialog() {
     showModalBottomSheet(
       context: context,
@@ -189,17 +297,35 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
           children: [
             Text(
               'Foto Produk Barang',
-              style: GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.bold, color: _hijauTua),
+              style: GoogleFonts.inter(
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+                color: _hijauTua,
+              ),
             ),
             const SizedBox(height: 8),
-            Text('Ambil foto kemasan barang atau pilih dari galeri HP', style: GoogleFonts.inter(fontSize: 13, color: _abuTeks)),
+            Text(
+              'Ambil foto kemasan barang atau pilih dari galeri HP',
+              style: GoogleFonts.inter(fontSize: 13, color: _abuTeks),
+            ),
             const SizedBox(height: 20),
             ListTile(
-              leading: const CircleAvatar(backgroundColor: Color(0xFFE3EFE8), child: Icon(Icons.camera_alt, color: _hijauAksi)),
-              title: Text('Buka Kamera HP', style: GoogleFonts.inter(fontWeight: FontWeight.w600)),
+              leading: const CircleAvatar(
+                backgroundColor: Color(0xFFE3EFE8),
+                child: Icon(Icons.camera_alt, color: _hijauAksi),
+              ),
+              title: Text(
+                'Buka Kamera HP',
+                style: GoogleFonts.inter(fontWeight: FontWeight.w600),
+              ),
               onTap: () async {
                 Navigator.pop(ctx);
-                final img = await _picker.pickImage(source: ImageSource.camera, maxWidth: 640, maxHeight: 640, imageQuality: 70);
+                final img = await _picker.pickImage(
+                  source: ImageSource.camera,
+                  maxWidth: 640,
+                  maxHeight: 640,
+                  imageQuality: 70,
+                );
                 if (img != null) {
                   setState(() {
                     _fotoBarang = img;
@@ -209,11 +335,22 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
               },
             ),
             ListTile(
-              leading: const CircleAvatar(backgroundColor: Color(0xFFE3EFE8), child: Icon(Icons.photo_library, color: _hijauAksi)),
-              title: Text('Pilih dari Galeri HP', style: GoogleFonts.inter(fontWeight: FontWeight.w600)),
+              leading: const CircleAvatar(
+                backgroundColor: Color(0xFFE3EFE8),
+                child: Icon(Icons.photo_library, color: _hijauAksi),
+              ),
+              title: Text(
+                'Pilih dari Galeri HP',
+                style: GoogleFonts.inter(fontWeight: FontWeight.w600),
+              ),
               onTap: () async {
                 Navigator.pop(ctx);
-                final img = await _picker.pickImage(source: ImageSource.gallery, maxWidth: 640, maxHeight: 640, imageQuality: 70);
+                final img = await _picker.pickImage(
+                  source: ImageSource.gallery,
+                  maxWidth: 640,
+                  maxHeight: 640,
+                  imageQuality: 70,
+                );
                 if (img != null) {
                   setState(() {
                     _fotoBarang = img;
@@ -233,7 +370,10 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
     final nama = _namaCtrl.text.trim();
     if (nama.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Nama barang tidak boleh kosong'), backgroundColor: Color(0xFFC8401E)),
+        const SnackBar(
+          content: Text('Nama barang tidak boleh kosong'),
+          backgroundColor: _merahAksen,
+        ),
       );
       return;
     }
@@ -242,19 +382,38 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
     final jual = int.tryParse(_hargaJualCtrl.text.trim()) ?? 0;
     if (jual <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Harga jual harus diisi lebih dari Rp 0'), backgroundColor: Color(0xFFC8401E)),
+        const SnackBar(
+          content: Text('Harga jual harus diisi lebih dari Rp 0'),
+          backgroundColor: _merahAksen,
+        ),
       );
       return;
     }
 
+    // Jika mode multi-batch (>1 baris), pastikan tanggal kedaluwarsa antar batch berbeda atau diisi jelas
+    if (_batches.length > 1) {
+      final emptyDateCount =
+          _batches.where((b) => b.tglKedaluwarsa == null).length;
+      if (emptyDateCount > 1) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Pilih tanggal kedaluwarsa untuk setiap batch tambahan agar tidak tergabung.',
+            ),
+            backgroundColor: _merahAksen,
+          ),
+        );
+        return;
+      }
+    }
+
     final batasDefault = PengaturanStore.instance.pengaturan.batasStokDefault;
     final batas = int.tryParse(_batasMinCtrl.text.trim()) ?? batasDefault;
-    final stok = int.tryParse(_stokAwalCtrl.text.trim()) ?? 0;
+    final barcodeClean = _barcodeCtrl.text.trim();
 
     setState(() => _isSaving = true);
     try {
-      String? savedFotoPath =
-          _fotoDihapus ? null : _existingFotoPath;
+      String? savedFotoPath = _fotoDihapus ? null : _existingFotoPath;
       if (_fotoBarang != null) {
         savedFotoPath = await ProdukImageHelper.simpanFotoPermanen(
           _fotoBarang!,
@@ -262,43 +421,109 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
         );
       }
 
-      if (_isEdit) {
-        final updated = widget.barangEdit!;
-        updated.nama = nama;
-        updated.barcode = _barcodeCtrl.text.trim();
-        updated.kategori = _kategori;
-        updated.hargaBeli = beli;
-        updated.hargaJual = jual;
-        updated.batasMin = batas;
-        updated.stok = stok;
-        updated.isTitipan = _isTitipan;
-        updated.tglKedaluwarsa = _tglKedaluwarsa;
-        updated.fotoPath = savedFotoPath;
-        await BarangStore.instance.ubahBarangAsync(updated);
-      } else {
-        final newBarang = BarangModel(
-          id: DateTime.now().millisecondsSinceEpoch.toString(),
-          nama: nama,
-          barcode: _barcodeCtrl.text.trim(),
-          kategori: _kategori,
-          hargaBeli: beli,
-          hargaJual: jual,
-          stok: stok,
-          batasMin: batas,
-          isTitipan: _isTitipan,
-          tglKedaluwarsa: _tglKedaluwarsa,
-          fotoPath: savedFotoPath,
-        );
-        await BarangStore.instance.tambahBarangAsync(newBarang);
+      // Gabungkan batch yang memiliki tanggal kedaluwarsa sama persis agar stoknya dijumlahkan aman
+      final Map<String, ({String? existingId, int stok, DateTime? exp})>
+          mergedByExp = {};
+      for (final b in _batches) {
+        final key = BarangStore.expKey(b.tglKedaluwarsa);
+        final stokVal = int.tryParse(b.stokCtrl.text.trim()) ?? 0;
+        if (mergedByExp.containsKey(key)) {
+          final prev = mergedByExp[key]!;
+          mergedByExp[key] = (
+            existingId: prev.existingId ?? b.existingId,
+            stok: prev.stok + stokVal,
+            exp: prev.exp ?? b.tglKedaluwarsa,
+          );
+        } else {
+          mergedByExp[key] = (
+            existingId: b.existingId,
+            stok: stokVal,
+            exp: b.tglKedaluwarsa,
+          );
+        }
+      }
+
+      final Set<String> retainedIds = {};
+      final baseTs = DateTime.now().millisecondsSinceEpoch;
+      int seq = 0;
+
+      for (final entry in mergedByExp.values) {
+        seq++;
+        if (entry.existingId != null && entry.existingId!.isNotEmpty) {
+          retainedIds.add(entry.existingId!);
+          final existingModel =
+              BarangStore.instance.cariById(entry.existingId!);
+          final targetModel = existingModel ??
+              BarangModel(
+                id: entry.existingId!,
+                nama: nama,
+                barcode: barcodeClean,
+                kategori: _kategori,
+                hargaBeli: beli,
+                hargaJual: jual,
+                stok: entry.stok,
+                batasMin: batas,
+              );
+          targetModel.nama = nama;
+          targetModel.barcode = barcodeClean;
+          targetModel.kategori = _kategori;
+          targetModel.hargaBeli = beli;
+          targetModel.hargaJual = jual;
+          targetModel.batasMin = batas;
+          targetModel.stok = entry.stok;
+          targetModel.isTitipan = _isTitipan;
+          targetModel.tglKedaluwarsa = entry.exp;
+          targetModel.fotoPath = savedFotoPath;
+          await BarangStore.instance.ubahBarangAsync(targetModel);
+        } else {
+          final newBarang = BarangModel(
+            id: seq == 1 ? baseTs.toString() : '${baseTs}_b$seq',
+            nama: nama,
+            barcode: barcodeClean,
+            kategori: _kategori,
+            hargaBeli: beli,
+            hargaJual: jual,
+            stok: entry.stok,
+            batasMin: batas,
+            isTitipan: _isTitipan,
+            tglKedaluwarsa: entry.exp,
+            fotoPath: savedFotoPath,
+          );
+          await BarangStore.instance.tambahBarangAsync(newBarang);
+        }
+      }
+
+      // Hapus batch lama yang dihapus pengguna dari daftar multi-batch saat Ubah Barang
+      for (final oldId in _initialBatchIds) {
+        if (!retainedIds.contains(oldId)) {
+          await BarangStore.instance.hapusBarangAsync(oldId);
+          NotifikasiStore.instance.sinkronNotifikasiStokBarang(
+            barangId: oldId,
+            namaBarang: nama,
+            notifBaru: null,
+          );
+          NotifikasiStore.instance.sinkronNotifikasiKedaluwarsaBarang(
+            barangId: oldId,
+            namaBarang: nama,
+            notifBaru: null,
+          );
+        }
       }
 
       PeringatanService.instance.periksaSemuaPeringatan();
 
       if (!mounted) return;
+      final jmlBatch = mergedByExp.length;
       Navigator.pop(context);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(_isEdit ? 'Data barang berhasil diperbarui!' : 'Barang baru berhasil ditambahkan!'),
+          content: Text(
+            jmlBatch > 1
+                ? 'Barang berhasil disimpan ($jmlBatch batch kedaluwarsa aktif)!'
+                : (_isEdit
+                    ? 'Data barang berhasil diperbarui!'
+                    : 'Barang baru berhasil ditambahkan!'),
+          ),
           backgroundColor: _hijauAksi,
         ),
       );
@@ -311,6 +536,10 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
     final target = widget.barangEdit;
     if (target == null || _isSaving) return;
 
+    final idsToDelete =
+        _initialBatchIds.isNotEmpty ? _initialBatchIds.toList() : [target.id];
+    final isMulti = idsToDelete.length > 1;
+
     final konfirmasi = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -318,10 +547,13 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: Text(
           'Hapus Barang?',
-          style: GoogleFonts.inter(fontWeight: FontWeight.w700, color: _hijauTua),
+          style:
+              GoogleFonts.inter(fontWeight: FontWeight.w700, color: _hijauTua),
         ),
         content: Text(
-          'Barang "${target.nama}" akan dihapus permanen dari katalog warung.',
+          isMulti
+              ? 'Seluruh ${idsToDelete.length} batch kedaluwarsa untuk "${target.nama}" akan dihapus permanen dari katalog warung.'
+              : 'Barang "${target.nama}" akan dihapus permanen dari katalog warung.',
           style: GoogleFonts.inter(fontSize: 13, color: _abuTeks),
         ),
         actions: [
@@ -332,7 +564,7 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFC8401E),
+              backgroundColor: _merahAksen,
               foregroundColor: Colors.white,
               elevation: 0,
             ),
@@ -345,24 +577,26 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
     if (konfirmasi != true || !mounted) return;
     setState(() => _isSaving = true);
     try {
-      await BarangStore.instance.hapusBarangAsync(target.id);
-      NotifikasiStore.instance.sinkronNotifikasiStokBarang(
-        barangId: target.id,
-        namaBarang: target.nama,
-        notifBaru: null,
-      );
-      NotifikasiStore.instance.sinkronNotifikasiKedaluwarsaBarang(
-        barangId: target.id,
-        namaBarang: target.nama,
-        notifBaru: null,
-      );
+      for (final id in idsToDelete) {
+        await BarangStore.instance.hapusBarangAsync(id);
+        NotifikasiStore.instance.sinkronNotifikasiStokBarang(
+          barangId: id,
+          namaBarang: target.nama,
+          notifBaru: null,
+        );
+        NotifikasiStore.instance.sinkronNotifikasiKedaluwarsaBarang(
+          barangId: id,
+          namaBarang: target.nama,
+          notifBaru: null,
+        );
+      }
       PeringatanService.instance.periksaSemuaPeringatan();
       if (!mounted) return;
       Navigator.pop(context);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Barang berhasil dihapus dari katalog.'),
-          backgroundColor: Color(0xFFC8401E),
+          backgroundColor: _merahAksen,
         ),
       );
     } finally {
@@ -370,8 +604,359 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
     }
   }
 
+  Widget _buildSingleExpirySection() {
+    final batch = _batches.first;
+    final tgl = batch.tglKedaluwarsa;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        GestureDetector(
+          onTap: () => _pilihTanggalBatch(0),
+          child: Container(
+            height: 50,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: tgl != null ? _hijauAksi : _borderInput,
+                width: tgl != null ? 1.5 : 1.0,
+              ),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.calendar_today_outlined,
+                        size: 18,
+                        color: _hijauAksi,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          tgl != null
+                              ? SimwarFormatter.tanggalPendek(tgl)
+                              : 'Pilih tanggal kedaluwarsa produk...',
+                          style: GoogleFonts.inter(
+                            fontSize: 14,
+                            fontWeight:
+                                tgl != null ? FontWeight.w600 : FontWeight.w400,
+                            color: tgl != null ? _hijauTua : _abuTeks,
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (tgl != null)
+                  GestureDetector(
+                    onTap: () => setState(() => batch.tglKedaluwarsa = null),
+                    child: Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade200,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.close,
+                        size: 14,
+                        color: Colors.black54,
+                      ),
+                    ),
+                  )
+                else
+                  const Icon(Icons.arrow_drop_down, color: _abuTeks),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: InkWell(
+            onTap: _tambahBatchBaru,
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: _hijauMuda,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: _hijauAksi.withValues(alpha: 0.35)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.add_circle_outline,
+                    size: 16,
+                    color: _hijauAksi,
+                  ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      'Tambah tanggal kedaluwarsa lain (Multi-Batch)',
+                      style: GoogleFonts.inter(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: _hijauAksi,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildMultiBatchExpirySection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ...List.generate(_batches.length, (idx) {
+          final entry = _batches[idx];
+          final tgl = entry.tglKedaluwarsa;
+          int? sisaHari;
+          if (tgl != null) {
+            final now = DateTime.now();
+            final today = DateTime(now.year, now.month, now.day);
+            sisaHari =
+                DateTime(tgl.year, tgl.month, tgl.day).difference(today).inDays;
+          }
+
+          return Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: tgl != null ? _hijauAksi : _borderInput,
+                width: tgl != null ? 1.4 : 1.0,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _hijauMuda,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            'Batch ${idx + 1}',
+                            style: GoogleFonts.inter(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: _hijauTua,
+                            ),
+                          ),
+                        ),
+                        if (sisaHari != null) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: sisaHari < 0
+                                  ? const Color(0xFFF7E1DA)
+                                  : (sisaHari <= 30
+                                      ? const Color(0xFFFDF0CF)
+                                      : _hijauMuda),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              sisaHari < 0
+                                  ? 'Lewat ${-sisaHari} hr'
+                                  : (sisaHari == 0
+                                      ? 'Hari ini!'
+                                      : '$sisaHari hr lagi'),
+                              style: GoogleFonts.inter(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: sisaHari < 0
+                                    ? _merahAksen
+                                    : (sisaHari <= 30
+                                        ? const Color(0xFF7A5200)
+                                        : _hijauAksi),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    GestureDetector(
+                      onTap: () => _hapusBatchRow(idx),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.delete_outline,
+                            size: 16,
+                            color: _merahAksen,
+                          ),
+                          const SizedBox(width: 2),
+                          Text(
+                            'Hapus batch',
+                            style: GoogleFonts.inter(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: _merahAksen,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    SizedBox(
+                      width: 112,
+                      child: Container(
+                        height: 46,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFBF8EE),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: _borderInput),
+                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        alignment: Alignment.centerLeft,
+                        child: TextField(
+                          controller: entry.stokCtrl,
+                          keyboardType: TextInputType.number,
+                          onChanged: (_) => setState(() {}),
+                          style: GoogleFonts.inter(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: _hijauTua,
+                          ),
+                          decoration: const InputDecoration(
+                            border: InputBorder.none,
+                            hintText: 'Stok',
+                            suffixText: 'pcs',
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () => _pilihTanggalBatch(idx),
+                        child: Container(
+                          height: 46,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFBF8EE),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: tgl != null ? _hijauAksi : _borderInput,
+                            ),
+                          ),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                Icons.calendar_today_outlined,
+                                size: 16,
+                                color: _hijauAksi,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  tgl != null
+                                      ? SimwarFormatter.tanggalPendek(tgl)
+                                      : 'Pilih tgl kedaluwarsa...',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 12.5,
+                                    fontWeight: tgl != null
+                                        ? FontWeight.w700
+                                        : FontWeight.w400,
+                                    color: tgl != null ? _hijauTua : _abuTeks,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              if (tgl != null)
+                                GestureDetector(
+                                  onTap: () => setState(
+                                    () => entry.tglKedaluwarsa = null,
+                                  ),
+                                  child: const Icon(
+                                    Icons.close,
+                                    size: 15,
+                                    color: Colors.black54,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        }),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: InkWell(
+            onTap: _tambahBatchBaru,
+            borderRadius: BorderRadius.circular(12),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: _hijauMuda,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: _hijauAksi.withValues(alpha: 0.35)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.add_circle_outline,
+                    size: 16,
+                    color: _hijauAksi,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    'Tambah batch kedaluwarsa lagi',
+                    style: GoogleFonts.inter(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: _hijauAksi,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final isMultiBatch = _batches.length > 1;
+
     return Scaffold(
       backgroundColor: _bgLayar,
       body: SafeArea(
@@ -398,7 +983,11 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
                             border: Border.all(color: _borderGaris),
                           ),
                           child: const Center(
-                            child: Icon(Icons.arrow_back_ios_new, size: 18, color: _hijauTua),
+                            child: Icon(
+                              Icons.arrow_back_ios_new,
+                              size: 18,
+                              color: _hijauTua,
+                            ),
                           ),
                         ),
                       ),
@@ -450,7 +1039,11 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
                                         color: Colors.black54,
                                         shape: BoxShape.circle,
                                       ),
-                                      child: const Icon(Icons.close, color: Colors.white, size: 16),
+                                      child: const Icon(
+                                        Icons.close,
+                                        color: Colors.white,
+                                        size: 16,
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -458,7 +1051,10 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
                                   bottom: 8,
                                   right: 8,
                                   child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 4,
+                                    ),
                                     decoration: BoxDecoration(
                                       color: _hijauTua.withValues(alpha: 0.85),
                                       borderRadius: BorderRadius.circular(8),
@@ -466,11 +1062,19 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
                                     child: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        const Icon(Icons.edit, color: Colors.white, size: 12),
+                                        const Icon(
+                                          Icons.edit,
+                                          color: Colors.white,
+                                          size: 12,
+                                        ),
                                         const SizedBox(width: 4),
                                         Text(
                                           'Ganti Foto',
-                                          style: GoogleFonts.inter(fontSize: 10, color: Colors.white, fontWeight: FontWeight.w600),
+                                          style: GoogleFonts.inter(
+                                            fontSize: 10,
+                                            color: Colors.white,
+                                            fontWeight: FontWeight.w600,
+                                          ),
                                         ),
                                       ],
                                     ),
@@ -487,17 +1091,28 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
                                     color: Color(0xFFE3EFE8),
                                     shape: BoxShape.circle,
                                   ),
-                                  child: const Icon(Icons.camera_alt, color: _hijauAksi, size: 24),
+                                  child: const Icon(
+                                    Icons.camera_alt,
+                                    color: _hijauAksi,
+                                    size: 24,
+                                  ),
                                 ),
                                 const SizedBox(height: 8),
                                 Text(
                                   'Foto Produk (Kamera HP / Galeri)',
-                                  style: GoogleFonts.inter(fontSize: 13, fontWeight: FontWeight.w600, color: _hijauTua),
+                                  style: GoogleFonts.inter(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: _hijauTua,
+                                  ),
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
                                   'Sentuh untuk mengambil foto produk fisik',
-                                  style: GoogleFonts.inter(fontSize: 11, color: _abuTeks),
+                                  style: GoogleFonts.inter(
+                                    fontSize: 11,
+                                    color: _abuTeks,
+                                  ),
                                 ),
                               ],
                             ),
@@ -508,7 +1123,11 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
                   // ── 1. Nama Barang ───────────────────────────────────────
                   Text(
                     'Nama barang',
-                    style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w500, color: _abuTeks),
+                    style: GoogleFonts.inter(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: _abuTeks,
+                    ),
                   ),
                   const SizedBox(height: 6),
                   Container(
@@ -522,7 +1141,11 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
                     alignment: Alignment.centerLeft,
                     child: TextField(
                       controller: _namaCtrl,
-                      style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.w500, color: _hijauTua),
+                      style: GoogleFonts.inter(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w500,
+                        color: _hijauTua,
+                      ),
                       decoration: const InputDecoration(
                         border: InputBorder.none,
                         hintText: 'Contoh: Indomie Goreng Spesial',
@@ -534,7 +1157,11 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
                   // ── 1b. Kategori Barang ──────────────────────────────────
                   Text(
                     'Kategori barang',
-                    style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w500, color: _abuTeks),
+                    style: GoogleFonts.inter(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: _abuTeks,
+                    ),
                   ),
                   const SizedBox(height: 8),
                   Wrap(
@@ -547,7 +1174,9 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
                         child: AnimatedContainer(
                           duration: const Duration(milliseconds: 160),
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 14, vertical: 8),
+                            horizontal: 14,
+                            vertical: 8,
+                          ),
                           decoration: BoxDecoration(
                             color: isSelected ? _hijauAksi : Colors.white,
                             borderRadius: BorderRadius.circular(17),
@@ -576,17 +1205,28 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
                     children: [
                       Text(
                         'Kode batang (Barcode)',
-                        style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w500, color: _abuTeks),
+                        style: GoogleFonts.inter(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: _abuTeks,
+                        ),
                       ),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
                         decoration: BoxDecoration(
                           color: _hijauMuda,
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
                           'Opsional',
-                          style: GoogleFonts.inter(fontSize: 10, fontWeight: FontWeight.w600, color: _hijauAksi),
+                          style: GoogleFonts.inter(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                            color: _hijauAksi,
+                          ),
                         ),
                       ),
                     ],
@@ -605,17 +1245,25 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
                         Expanded(
                           child: TextField(
                             controller: _barcodeCtrl,
-                            style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w500, color: _hijauTua),
+                            style: GoogleFonts.inter(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w500,
+                              color: _hijauTua,
+                            ),
                             decoration: const InputDecoration(
                               border: InputBorder.none,
-                              hintText: 'Pindai atau kosongkan jika tidak ada barcode',
+                              hintText:
+                                  'Pindai atau kosongkan jika tidak ada barcode',
                             ),
                           ),
                         ),
                         InkWell(
                           onTap: _bukaKameraScanBarcode,
                           child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
                             decoration: BoxDecoration(
                               color: Colors.white,
                               borderRadius: BorderRadius.circular(12),
@@ -623,7 +1271,11 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
                             ),
                             child: Text(
                               'Scan',
-                              style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w700, color: _hijauAksi),
+                              style: GoogleFonts.inter(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: _hijauAksi,
+                              ),
                             ),
                           ),
                         ),
@@ -639,7 +1291,13 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('Harga beli', style: GoogleFonts.inter(fontSize: 12, color: _abuTeks)),
+                            Text(
+                              'Harga beli',
+                              style: GoogleFonts.inter(
+                                fontSize: 12,
+                                color: _abuTeks,
+                              ),
+                            ),
                             const SizedBox(height: 6),
                             Container(
                               height: 50,
@@ -648,13 +1306,21 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
                                 borderRadius: BorderRadius.circular(14),
                                 border: Border.all(color: _borderInput),
                               ),
-                              padding: const EdgeInsets.symmetric(horizontal: 16),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 16),
                               alignment: Alignment.centerLeft,
                               child: TextField(
                                 controller: _hargaBeliCtrl,
                                 keyboardType: TextInputType.number,
-                                style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.w500, color: _hijauTua),
-                                decoration: const InputDecoration(border: InputBorder.none, prefixText: 'Rp '),
+                                style: GoogleFonts.inter(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w500,
+                                  color: _hijauTua,
+                                ),
+                                decoration: const InputDecoration(
+                                  border: InputBorder.none,
+                                  prefixText: 'Rp ',
+                                ),
                               ),
                             ),
                           ],
@@ -665,7 +1331,13 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('Harga jual', style: GoogleFonts.inter(fontSize: 12, color: _abuTeks)),
+                            Text(
+                              'Harga jual',
+                              style: GoogleFonts.inter(
+                                fontSize: 12,
+                                color: _abuTeks,
+                              ),
+                            ),
                             const SizedBox(height: 6),
                             Container(
                               height: 50,
@@ -674,13 +1346,21 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
                                 borderRadius: BorderRadius.circular(14),
                                 border: Border.all(color: _borderInput),
                               ),
-                              padding: const EdgeInsets.symmetric(horizontal: 16),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 16),
                               alignment: Alignment.centerLeft,
                               child: TextField(
                                 controller: _hargaJualCtrl,
                                 keyboardType: TextInputType.number,
-                                style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.w500, color: _hijauTua),
-                                decoration: const InputDecoration(border: InputBorder.none, prefixText: 'Rp '),
+                                style: GoogleFonts.inter(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w500,
+                                  color: _hijauTua,
+                                ),
+                                decoration: const InputDecoration(
+                                  border: InputBorder.none,
+                                  prefixText: 'Rp ',
+                                ),
                               ),
                             ),
                           ],
@@ -697,7 +1377,13 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('Batas stok minimum', style: GoogleFonts.inter(fontSize: 12, color: _abuTeks)),
+                            Text(
+                              'Batas stok minimum',
+                              style: GoogleFonts.inter(
+                                fontSize: 12,
+                                color: _abuTeks,
+                              ),
+                            ),
                             const SizedBox(height: 6),
                             Container(
                               height: 50,
@@ -706,13 +1392,21 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
                                 borderRadius: BorderRadius.circular(14),
                                 border: Border.all(color: _borderInput),
                               ),
-                              padding: const EdgeInsets.symmetric(horizontal: 16),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 16),
                               alignment: Alignment.centerLeft,
                               child: TextField(
                                 controller: _batasMinCtrl,
                                 keyboardType: TextInputType.number,
-                                style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.w500, color: _hijauTua),
-                                decoration: const InputDecoration(border: InputBorder.none, suffixText: 'pcs'),
+                                style: GoogleFonts.inter(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w500,
+                                  color: _hijauTua,
+                                ),
+                                decoration: const InputDecoration(
+                                  border: InputBorder.none,
+                                  suffixText: 'pcs',
+                                ),
                               ),
                             ),
                           ],
@@ -723,24 +1417,61 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('Stok saat ini', style: GoogleFonts.inter(fontSize: 12, color: _abuTeks)),
-                            const SizedBox(height: 6),
-                            Container(
-                              height: 50,
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(14),
-                                border: Border.all(color: _borderInput),
-                              ),
-                              padding: const EdgeInsets.symmetric(horizontal: 16),
-                              alignment: Alignment.centerLeft,
-                              child: TextField(
-                                controller: _stokAwalCtrl,
-                                keyboardType: TextInputType.number,
-                                style: GoogleFonts.inter(fontSize: 15, fontWeight: FontWeight.w500, color: _hijauTua),
-                                decoration: const InputDecoration(border: InputBorder.none, suffixText: 'pcs'),
+                            Text(
+                              isMultiBatch
+                                  ? 'Total stok (${_batches.length} batch)'
+                                  : 'Stok saat ini',
+                              style: GoogleFonts.inter(
+                                fontSize: 12,
+                                color: _abuTeks,
                               ),
                             ),
+                            const SizedBox(height: 6),
+                            if (isMultiBatch)
+                              Container(
+                                height: 50,
+                                decoration: BoxDecoration(
+                                  color: _hijauMuda,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(color: _hijauAksi),
+                                ),
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 16),
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  '$_totalStokSemuaBatch pcs',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w800,
+                                    color: _hijauTua,
+                                  ),
+                                ),
+                              )
+                            else
+                              Container(
+                                height: 50,
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(color: _borderInput),
+                                ),
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 16),
+                                alignment: Alignment.centerLeft,
+                                child: TextField(
+                                  controller: _batches.first.stokCtrl,
+                                  keyboardType: TextInputType.number,
+                                  style: GoogleFonts.inter(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w500,
+                                    color: _hijauTua,
+                                  ),
+                                  decoration: const InputDecoration(
+                                    border: InputBorder.none,
+                                    suffixText: 'pcs',
+                                  ),
+                                ),
+                              ),
                           ],
                         ),
                       ),
@@ -748,96 +1479,47 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
                   ),
                   const SizedBox(height: 18),
 
-                  // ── 5. Tanggal Kedaluwarsa (Opsional) ────────────────────
+                  // ── 5. Tanggal Kedaluwarsa (1 atau Multi-Batch FEFO) ──────
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        'Tanggal kedaluwarsa (Expired)',
-                        style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w500, color: _abuTeks),
+                        isMultiBatch
+                            ? 'Daftar batch kedaluwarsa (FEFO)'
+                            : 'Tanggal kedaluwarsa (Expired)',
+                        style: GoogleFonts.inter(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: _abuTeks,
+                        ),
                       ),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 2,
+                        ),
                         decoration: BoxDecoration(
                           color: _hijauMuda,
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
-                          'Opsional',
-                          style: GoogleFonts.inter(fontSize: 10, fontWeight: FontWeight.w600, color: _hijauAksi),
+                          isMultiBatch
+                              ? '${_batches.length} Batch Aktif'
+                              : 'Opsional',
+                          style: GoogleFonts.inter(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                            color: _hijauAksi,
+                          ),
                         ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 6),
-                  GestureDetector(
-                    onTap: () async {
-                      final picked = await showDatePicker(
-                        context: context,
-                        initialDate: _tglKedaluwarsa ?? DateTime.now().add(const Duration(days: 180)),
-                        firstDate: DateTime.now().subtract(const Duration(days: 60)),
-                        lastDate: DateTime.now().add(const Duration(days: 365 * 5)),
-                        builder: (context, child) {
-                          return Theme(
-                            data: ThemeData.light().copyWith(
-                              colorScheme: const ColorScheme.light(primary: _hijauAksi),
-                            ),
-                            child: child!,
-                          );
-                        },
-                      );
-                      if (picked != null) {
-                        setState(() => _tglKedaluwarsa = picked);
-                      }
-                    },
-                    child: Container(
-                      height: 50,
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: _tglKedaluwarsa != null ? _hijauAksi : _borderInput,
-                          width: _tglKedaluwarsa != null ? 1.5 : 1.0,
-                        ),
-                      ),
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Row(
-                            children: [
-                              const Icon(Icons.calendar_today_outlined, size: 18, color: _hijauAksi),
-                              const SizedBox(width: 10),
-                              Text(
-                                _tglKedaluwarsa != null
-                                    ? SimwarFormatter.tanggalPendek(_tglKedaluwarsa!)
-                                    : 'Pilih tanggal kedaluwarsa produk...',
-                                style: GoogleFonts.inter(
-                                  fontSize: 14,
-                                  fontWeight: _tglKedaluwarsa != null ? FontWeight.w600 : FontWeight.w400,
-                                  color: _tglKedaluwarsa != null ? _hijauTua : _abuTeks,
-                                ),
-                              ),
-                            ],
-                          ),
-                          if (_tglKedaluwarsa != null)
-                            GestureDetector(
-                              onTap: () => setState(() => _tglKedaluwarsa = null),
-                              child: Container(
-                                padding: const EdgeInsets.all(4),
-                                decoration: BoxDecoration(
-                                  color: Colors.grey.shade200,
-                                  shape: BoxShape.circle,
-                                ),
-                                child: const Icon(Icons.close, size: 14, color: Colors.black54),
-                              ),
-                            )
-                          else
-                            const Icon(Icons.arrow_drop_down, color: _abuTeks),
-                        ],
-                      ),
-                    ),
-                  ),
+                  if (isMultiBatch)
+                    _buildMultiBatchExpirySection()
+                  else
+                    _buildSingleExpirySection(),
                   const SizedBox(height: 22),
 
                   // ── 6. Barang Titipan Warga (Card Switch) ────────────────
@@ -857,12 +1539,19 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
                             children: [
                               Text(
                                 'Barang titipan warga',
-                                style: GoogleFonts.inter(fontSize: 14, fontWeight: FontWeight.w700, color: _hijauTua),
+                                style: GoogleFonts.inter(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                  color: _hijauTua,
+                                ),
                               ),
                               const SizedBox(height: 2),
                               Text(
                                 'Dicatat terpisah dari pasokan distributor',
-                                style: GoogleFonts.inter(fontSize: 11, color: _abuTeks),
+                                style: GoogleFonts.inter(
+                                  fontSize: 11,
+                                  color: _abuTeks,
+                                ),
                               ),
                             ],
                           ),
@@ -901,7 +1590,10 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
                             )
                           : Text(
                               'Simpan barang',
-                              style: GoogleFonts.inter(fontSize: 16, fontWeight: FontWeight.w700),
+                              style: GoogleFonts.inter(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                     ),
                   ),
@@ -911,17 +1603,20 @@ class _TambahBarangScreenState extends State<TambahBarangScreen> {
                       height: 48,
                       child: OutlinedButton.icon(
                         onPressed: _isSaving ? null : _hapusBarang,
-                        icon: const Icon(Icons.delete_outline, color: Color(0xFFC8401E)),
+                        icon: const Icon(
+                          Icons.delete_outline,
+                          color: _merahAksen,
+                        ),
                         label: Text(
                           'Hapus barang',
                           style: GoogleFonts.inter(
                             fontSize: 14,
                             fontWeight: FontWeight.w700,
-                            color: const Color(0xFFC8401E),
+                            color: _merahAksen,
                           ),
                         ),
                         style: OutlinedButton.styleFrom(
-                          side: const BorderSide(color: Color(0xFFC8401E)),
+                          side: const BorderSide(color: _merahAksen),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(24),
                           ),

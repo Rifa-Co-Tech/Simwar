@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/barang_model.dart';
 import '../models/notifikasi_model.dart';
 import '../models/pengaturan_warung_model.dart';
+import '../utils/formatters.dart';
 import 'storage_scope.dart';
 
 /// Model payload untuk peringatan stok/kedaluwarsa
@@ -217,26 +218,31 @@ class PeringatanService {
     PeringatanAlert? alertTerpenting;
     bool stateChanged = false;
 
+    // Peta total stok gabungan per produk agar multi-batch dievaluasi akurat
+    final Map<String, List<BarangModel>> groups = {};
+    for (final b in barangList) {
+      groups.putIfAbsent(BarangStore.productGroupKey(b), () => []).add(b);
+    }
+
     for (final b in barangList) {
       final String expStateKey = 'exp_item_${b.id}';
-      final String stokStateKey = 'stok_item_${b.id}';
       final int expOsId = expStateKey.hashCode & 0x7FFFFFFF;
-      final int stokOsId = stokStateKey.hashCode & 0x7FFFFFFF;
 
-      // ── 1. Cek Kedaluwarsa: <= batasHariExp ───────────────────────────────
+      // ── 1. Cek Kedaluwarsa per Batch: <= batasHariExp ─────────────────────
       if (cfg.notifKedaluwarsa && b.tglKedaluwarsa != null) {
         final sisaHari = b.sisaHariKedaluwarsa;
         if (sisaHari <= batasHariExp) {
+          final tglLabel = SimwarFormatter.tanggalPendek(b.tglKedaluwarsa!);
           String statusPesan;
           if (sisaHari < 0) {
             statusPesan =
-                'Sudah kedaluwarsa sejak ${-sisaHari} hari lalu! Segera tarik dari rak.';
+                'Batch Exp $tglLabel (${b.stok} ${b.satuan}) sudah kedaluwarsa sejak ${-sisaHari} hari lalu! Segera tarik dari rak.';
           } else if (sisaHari == 0) {
             statusPesan =
-                'Kedaluwarsa HARI INI! Segera lakukan retur / diskon obral.';
+                'Batch Exp $tglLabel (${b.stok} ${b.satuan}) kedaluwarsa HARI INI! Segera lakukan retur / diskon obral.';
           } else {
             statusPesan =
-                'Tersisa $sisaHari hari sebelum kedaluwarsa. Periksa rak display!';
+                'Batch Exp $tglLabel (${b.stok} ${b.satuan}) tersisa $sisaHari hari sebelum kedaluwarsa. Periksa rak display!';
           }
 
           final judulExp = 'Peringatan Kedaluwarsa: ${b.nama}';
@@ -255,7 +261,7 @@ class PeringatanService {
             namaBarang: b.nama,
             notifBaru: notif,
           );
-          final String expFingerprint = '$sisaHari|$judulExp';
+          final String expFingerprint = '$sisaHari|$tglLabel|$judulExp';
           final bool belumPernahBunyi =
               _alertedStates[expStateKey] != expFingerprint;
           if (isUpdated && belumPernahBunyi) {
@@ -291,17 +297,52 @@ class PeringatanService {
           }
           _batalkanNotifSistem(expOsId);
         }
+      } else {
+        // Tanggal kedaluwarsa dihapus / dimatikan -> bersihkan notif lama batch ini
+        NotifikasiStore.instance.sinkronNotifikasiKedaluwarsaBarang(
+          barangId: b.id,
+          namaBarang: b.nama,
+          notifBaru: null,
+        );
+        if (_alertedStates.remove(expStateKey) != null) {
+          stateChanged = true;
+        }
+        _batalkanNotifSistem(expOsId);
+      }
+    }
+
+    // ── 2. Cek Stok Menipis per Grup Produk: totalStok <= batasMin ──────────
+    for (final batchList in groups.values) {
+      final primary = batchList.first;
+      final totalStok =
+          batchList.fold<int>(0, (sum, item) => sum + item.stok);
+      // Bersihkan notif stok pada batch sekunder agar hanya terpusat di primary ID
+      for (final extra in batchList.skip(1)) {
+        final extraKey = 'stok_item_${extra.id}';
+        NotifikasiStore.instance.sinkronNotifikasiStokBarang(
+          barangId: extra.id,
+          namaBarang: extra.nama,
+          notifBaru: null,
+        );
+        if (_alertedStates.remove(extraKey) != null) {
+          stateChanged = true;
+        }
+        _batalkanNotifSistem(extraKey.hashCode & 0x7FFFFFFF);
       }
 
-      // ── 2. Cek Stok Menipis: stok <= batasMin ─────────────────────────────
-      final batasStok = b.batasMin > 0 ? b.batasMin : cfg.batasStokDefault;
-      if (cfg.notifStokMenipis && b.stok <= batasStok) {
-        final String statusPesan = b.stok == 0
-            ? 'Stok ${b.nama} kosong (0 ${b.satuan})! Segera restok.'
-            : 'Sisa stok ${b.nama} tinggal ${b.stok} ${b.satuan} (batas min. $batasStok). Segera tambah ke Rencana Belanja.';
+      final String stokStateKey = 'stok_item_${primary.id}';
+      final int stokOsId = stokStateKey.hashCode & 0x7FFFFFFF;
+      final batasStok =
+          primary.batasMin > 0 ? primary.batasMin : cfg.batasStokDefault;
 
-        final judulStok =
-            b.stok == 0 ? 'Stok Habis: ${b.nama}' : 'Stok Menipis: ${b.nama}';
+      if (cfg.notifStokMenipis && totalStok <= batasStok) {
+        final String statusPesan = totalStok == 0
+            ? 'Stok ${primary.nama} kosong (0 ${primary.satuan})! Segera restok.'
+            : 'Sisa stok ${primary.nama} tinggal $totalStok ${primary.satuan} (batas min. $batasStok). Segera tambah ke Rencana Belanja.';
+
+        final judulStok = totalStok == 0
+            ? 'Stok Habis: ${primary.nama}'
+            : 'Stok Menipis: ${primary.nama}';
         final notif = NotifikasiModel(
           id: stokStateKey,
           judul: judulStok,
@@ -312,11 +353,11 @@ class PeringatanService {
           isRead: false,
         );
         final isUpdated = NotifikasiStore.instance.sinkronNotifikasiStokBarang(
-          barangId: b.id,
-          namaBarang: b.nama,
+          barangId: primary.id,
+          namaBarang: primary.nama,
           notifBaru: notif,
         );
-        final String stokFingerprint = '${b.stok}|$batasStok';
+        final String stokFingerprint = '$totalStok|$batasStok';
         final bool belumPernahBunyi =
             _alertedStates[stokStateKey] != stokFingerprint;
         if (isUpdated && belumPernahBunyi) {
@@ -330,11 +371,11 @@ class PeringatanService {
           );
           alertTerpenting ??= PeringatanAlert(
             id: notif.id,
-            judul: b.stok == 0 ? 'Stok Habis!' : 'Stok Menipis (≤ $batasStok)',
+            judul: totalStok == 0 ? 'Stok Habis!' : 'Stok Menipis (≤ $batasStok)',
             pesan: statusPesan,
-            namaBarang: b.nama,
+            namaBarang: primary.nama,
             isKedaluwarsa: false,
-            sisa: b.stok,
+            sisa: totalStok,
             waktu: DateTime.now(),
           );
         } else if (belumPernahBunyi) {
@@ -343,8 +384,8 @@ class PeringatanService {
         }
       } else {
         NotifikasiStore.instance.sinkronNotifikasiStokBarang(
-          barangId: b.id,
-          namaBarang: b.nama,
+          barangId: primary.id,
+          namaBarang: primary.nama,
           notifBaru: null,
         );
         if (_alertedStates.remove(stokStateKey) != null) {
