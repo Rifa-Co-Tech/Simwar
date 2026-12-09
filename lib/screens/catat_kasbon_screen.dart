@@ -39,7 +39,14 @@ class _CatatKasbonScreenState extends State<CatatKasbonScreen> {
   }
 
   void _tambahBarangManual() {
-    final katalog = BarangStore.instance.semua;
+    final Map<String, int> qtyMap = {};
+    for (final it in _items) {
+      if (it.id.isNotEmpty) {
+        qtyMap[it.id] = (qtyMap[it.id] ?? 0) + it.jumlah;
+      }
+    }
+    final katalogGrup =
+        BarangStore.instance.daftarProdukTergabung(qtyDiKeranjangById: qtyMap);
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.white,
@@ -59,7 +66,7 @@ class _CatatKasbonScreenState extends State<CatatKasbonScreen> {
                 style: GoogleFonts.inter(fontSize: 18, fontWeight: FontWeight.w700, color: _hijauTua),
               ),
               const SizedBox(height: 12),
-              if (katalog.isEmpty)
+              if (katalogGrup.isEmpty)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 24),
                   child: Text(
@@ -73,19 +80,49 @@ class _CatatKasbonScreenState extends State<CatatKasbonScreen> {
                   constraints: const BoxConstraints(maxHeight: 340),
                   child: ListView.builder(
                     shrinkWrap: true,
-                    itemCount: katalog.length,
+                    itemCount: katalogGrup.length,
                     itemBuilder: (_, index) {
-                      final b = katalog[index];
+                      final grup = katalogGrup[index];
+                      final b = grup.batchPrioritas;
                       final idxItem = _items.indexWhere((i) => i.id == b.id);
-                      final qtyDiDaftar = idxItem != -1 ? _items[idxItem].jumlah : 0;
-                      final sisaTersedia = b.stok - qtyDiDaftar;
-                      final habis = sisaTersedia <= 0;
+                      final habis = grup.totalSisaTersedia <= 0;
+                      final expPrioritas = grup.tglKedaluwarsaPrioritas;
                       return ListTile(
-                        title: Text(b.nama, style: GoogleFonts.inter(fontWeight: FontWeight.w600)),
+                        title: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                grup.nama,
+                                style: GoogleFonts.inter(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            if (grup.isMultiBatch)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: _hijauMuda,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  '${grup.jumlahBatch} Batch',
+                                  style: GoogleFonts.inter(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                    color: _hijauTua,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
                         subtitle: Text(
-                          b.tglKedaluwarsa != null
-                              ? '${SimwarFormatter.rupiah(b.hargaJual)} · Sisa: ${b.stok} ${b.satuan} · Exp ${SimwarFormatter.tanggalPendek(b.tglKedaluwarsa!)}'
-                              : '${SimwarFormatter.rupiah(b.hargaJual)} · Sisa stok: ${b.stok} ${b.satuan}',
+                          expPrioritas != null
+                              ? '${SimwarFormatter.rupiah(grup.hargaJual)} · Sisa: ${grup.totalSisaTersedia} ${grup.satuan} · Exp ${SimwarFormatter.tanggalPendek(expPrioritas)}'
+                              : '${SimwarFormatter.rupiah(grup.hargaJual)} · Sisa stok: ${grup.totalSisaTersedia} ${grup.satuan}',
                           style: GoogleFonts.inter(
                             fontSize: 12,
                             color: habis ? const Color(0xFFC8401E) : _abuTeks,
@@ -99,7 +136,7 @@ class _CatatKasbonScreenState extends State<CatatKasbonScreen> {
                           if (habis) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
-                                content: Text('Stok ${b.nama} tidak mencukupi (tersisa ${b.stok})'),
+                                content: Text('Stok ${grup.nama} tidak mencukupi (tersisa ${grup.totalSisaTersedia})'),
                                 backgroundColor: const Color(0xFFC8401E),
                               ),
                             );

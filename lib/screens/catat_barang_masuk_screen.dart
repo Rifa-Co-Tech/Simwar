@@ -590,29 +590,37 @@ class _CatatBarangMasukScreenState extends State<CatatBarangMasukScreen> {
                     const SizedBox(height: 6),
                     SizedBox(
                       height: 38,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        itemCount: BarangStore.instance.semua.take(6).length,
-                        separatorBuilder: (_, __) => const SizedBox(width: 8),
-                        itemBuilder: (context, i) {
-                          final b = BarangStore.instance.semua[i];
-                          final isSelected = selectedFromCatalogId == b.id;
-                          return ChoiceChip(
-                            label: Text(b.nama, style: const TextStyle(fontSize: 11)),
-                            selected: isSelected,
-                            selectedColor: _hijauMuda,
-                            onSelected: (val) {
-                              setModalState(() {
-                                if (val) {
-                                  selectedFromCatalogId = b.id;
-                                  namaCtrl.text = b.nama;
-                                  satuanCtrl.text = b.satuan;
-                                  hargaBeliCtrl.text = b.hargaBeli.toString();
-                                  hargaJualCtrl.text = b.hargaJual.toString();
-                                } else {
-                                  selectedFromCatalogId = null;
-                                }
-                              });
+                      child: Builder(
+                        builder: (context) {
+                          final katalogUnik = BarangStore.instance
+                              .daftarProdukTergabung()
+                              .take(8)
+                              .toList();
+                          return ListView.separated(
+                            scrollDirection: Axis.horizontal,
+                            itemCount: katalogUnik.length,
+                            separatorBuilder: (_, __) => const SizedBox(width: 8),
+                            itemBuilder: (context, i) {
+                              final b = katalogUnik[i].batchPrioritas;
+                              final isSelected = selectedFromCatalogId == b.id;
+                              return ChoiceChip(
+                                label: Text(b.nama, style: const TextStyle(fontSize: 11)),
+                                selected: isSelected,
+                                selectedColor: _hijauMuda,
+                                onSelected: (val) {
+                                  setModalState(() {
+                                    if (val) {
+                                      selectedFromCatalogId = b.id;
+                                      namaCtrl.text = b.nama;
+                                      satuanCtrl.text = b.satuan;
+                                      hargaBeliCtrl.text = b.hargaBeli.toString();
+                                      hargaJualCtrl.text = b.hargaJual.toString();
+                                    } else {
+                                      selectedFromCatalogId = null;
+                                    }
+                                  });
+                                },
+                              );
                             },
                           );
                         },

@@ -575,5 +575,46 @@ void main() {
       expect(analisis.first.terjual, 3);
       expect(analisis.first.sisaStok, 14);
     });
+
+    test('daftarProdukTergabung menggabungkan multi-batch jadi 1 produk & otomatis memilih batch FEFO terdekat', () {
+      // Simulasi kasus Radika: Masako tanpa barcode dengan 2 tanggal kedaluwarsa
+      final batchDekat = BarangModel(
+        id: 'masako-dekat',
+        nama: 'Masako',
+        barcode: '',
+        kategori: 'Sembako',
+        hargaBeli: 4000,
+        hargaJual: 5000,
+        stok: 20,
+        tglKedaluwarsa: DateTime(2026, 12, 10),
+      );
+      final batchJauh = BarangModel(
+        id: 'masako-jauh',
+        nama: 'Masako',
+        barcode: '',
+        kategori: 'Sembako',
+        hargaBeli: 4000,
+        hargaJual: 5000,
+        stok: 12,
+        tglKedaluwarsa: DateTime(2027, 6, 7),
+      );
+
+      // Batch jauh dimasukkan belakangan (berada di indeks 0 _list)
+      BarangStore.instance.tambahBarang(batchDekat);
+      BarangStore.instance.tambahBarang(batchJauh);
+
+      final grupList = BarangStore.instance.daftarProdukTergabung();
+      expect(grupList.length, 1); // Tampil 1 produk Masako saja!
+      expect(grupList.first.totalStok, 32);
+      expect(grupList.first.jumlahBatch, 2);
+      expect(grupList.first.batchPrioritas.id, 'masako-dekat'); // Otomatis pilih 10 Des 2026 dulu!
+
+      // Ketika 20 pcs batch dekat sudah habis diambil di keranjang, otomatis rollover ke batch 7 Jun 2027
+      final setelahBatch1Penuh = BarangStore.instance.daftarProdukTergabung(
+        qtyDiKeranjangById: {'masako-dekat': 20},
+      );
+      expect(setelahBatch1Penuh.first.totalSisaTersedia, 12);
+      expect(setelahBatch1Penuh.first.batchPrioritas.id, 'masako-jauh');
+    });
   });
 }

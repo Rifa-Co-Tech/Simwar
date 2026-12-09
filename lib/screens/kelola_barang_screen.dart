@@ -63,13 +63,13 @@ class _KelolaBarangScreenState extends State<KelolaBarangScreen> {
     if (mounted) setState(() {});
   }
 
-  List<BarangModel> get _daftarBarang {
+  List<GrupProdukFEFO> get _daftarGrupBarang {
     final query = _searchCtrl.text.toLowerCase().trim();
-    return BarangStore.instance.semua.where((b) {
-      final matchKategori = _matchKategori(b);
+    return BarangStore.instance.daftarProdukTergabung().where((g) {
+      final matchKategori = _matchKategori(g.batchPrioritas);
       final matchQuery = query.isEmpty ||
-          b.nama.toLowerCase().contains(query) ||
-          b.barcode.toLowerCase().contains(query);
+          g.nama.toLowerCase().contains(query) ||
+          g.barcode.toLowerCase().contains(query);
       return matchKategori && matchQuery;
     }).toList();
   }
@@ -97,13 +97,9 @@ class _KelolaBarangScreenState extends State<KelolaBarangScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final list = _daftarBarang;
-    final semuaBatch = BarangStore.instance.semua;
-    final uniqueGroups =
-        semuaBatch.map((b) => BarangStore.productGroupKey(b)).toSet().length;
-    final subtitleKatalog = semuaBatch.length > uniqueGroups
-        ? '$uniqueGroups jenis barang (${semuaBatch.length} batch terdaftar)'
-        : '$uniqueGroups jenis barang terdaftar';
+    final list = _daftarGrupBarang;
+    final semuaGrup = BarangStore.instance.daftarProdukTergabung();
+    final subtitleKatalog = '${semuaGrup.length} jenis barang terdaftar';
 
     return Scaffold(
       backgroundColor: _bgLayar,
@@ -276,7 +272,7 @@ class _KelolaBarangScreenState extends State<KelolaBarangScreen> {
                       ),
                     )
                   else
-                    ...list.map((b) => _buildBarangCard(b)),
+                    ...list.map((g) => _buildBarangCard(g)),
                 ],
               ),
             ),
@@ -287,14 +283,9 @@ class _KelolaBarangScreenState extends State<KelolaBarangScreen> {
     );
   }
 
-  Widget _buildBarangCard(BarangModel b) {
-    final siblings = BarangStore.instance.cariSemuaBatchSejenis(b);
-    final batchIdx = siblings.indexWhere((s) => s.id == b.id);
-    final batchLabel = siblings.length > 1 && batchIdx != -1
-        ? 'Batch ${batchIdx + 1}/${siblings.length}'
-        : null;
-    final isGroupMenipis =
-        BarangStore.instance.totalStokSejenis(b) <= b.batasMin;
+  Widget _buildBarangCard(GrupProdukFEFO g) {
+    final b = g.batchPrioritas;
+    final expTerdekat = g.tglKedaluwarsaPrioritas;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -308,12 +299,12 @@ class _KelolaBarangScreenState extends State<KelolaBarangScreen> {
         children: [
           // Thumbnail Foto Produk Asli / Fallback Ikon
           ProdukThumbnail(
-            fotoPath: b.fotoPath,
+            fotoPath: g.fotoPath,
             size: 52,
             borderRadius: 12,
           ),
           const SizedBox(width: 12),
-          // Info Barang
+          // Info Barang (1 kartu per produk tergabung)
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -322,7 +313,7 @@ class _KelolaBarangScreenState extends State<KelolaBarangScreen> {
                   children: [
                     Flexible(
                       child: Text(
-                        b.nama,
+                        g.nama,
                         style: GoogleFonts.inter(
                           fontSize: 14,
                           fontWeight: FontWeight.w700,
@@ -332,7 +323,7 @@ class _KelolaBarangScreenState extends State<KelolaBarangScreen> {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    if (batchLabel != null)
+                    if (g.isMultiBatch)
                       Container(
                         margin: const EdgeInsets.only(left: 6),
                         padding: const EdgeInsets.symmetric(
@@ -344,7 +335,7 @@ class _KelolaBarangScreenState extends State<KelolaBarangScreen> {
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
-                          batchLabel,
+                          '${g.jumlahBatch} Batch',
                           style: GoogleFonts.inter(
                             fontSize: 10,
                             fontWeight: FontWeight.w700,
@@ -356,9 +347,9 @@ class _KelolaBarangScreenState extends State<KelolaBarangScreen> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  b.barcode.isNotEmpty
-                      ? '${b.kategori} · ${SimwarFormatter.rupiah(b.hargaJual)} · ${b.barcode}'
-                      : '${b.kategori} · ${SimwarFormatter.rupiah(b.hargaJual)}',
+                  g.barcode.isNotEmpty
+                      ? '${g.kategori} · ${SimwarFormatter.rupiah(g.hargaJual)} · ${g.barcode}'
+                      : '${g.kategori} · ${SimwarFormatter.rupiah(g.hargaJual)}',
                   style: GoogleFonts.inter(
                     fontSize: 11,
                     fontWeight: FontWeight.w500,
@@ -371,19 +362,21 @@ class _KelolaBarangScreenState extends State<KelolaBarangScreen> {
                 Row(
                   children: [
                     Text(
-                      'Stok ${b.stok} ${b.satuan}',
+                      'Stok ${g.totalStok} ${g.satuan}',
                       style: GoogleFonts.inter(
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
-                        color: isGroupMenipis
+                        color: g.isStokMenipis
                             ? const Color(0xFFC8401E)
                             : const Color(0xFF1F2D26),
                       ),
                     ),
-                    if (b.tglKedaluwarsa != null) ...[
+                    if (expTerdekat != null) ...[
                       Flexible(
                         child: Text(
-                          ' · Exp ${SimwarFormatter.tanggalPendek(b.tglKedaluwarsa!)}',
+                          g.isMultiBatch
+                              ? ' · Exp terdekat ${SimwarFormatter.tanggalPendek(expTerdekat)}'
+                              : ' · Exp ${SimwarFormatter.tanggalPendek(expTerdekat)}',
                           style: GoogleFonts.inter(
                             fontSize: 11,
                             fontWeight: FontWeight.w600,

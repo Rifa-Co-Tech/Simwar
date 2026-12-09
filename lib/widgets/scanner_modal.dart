@@ -433,7 +433,12 @@ class _PindaiBarcodeModalState extends State<PindaiBarcodeModal>
 
   @override
   Widget build(BuildContext context) {
-    final daftarSampel = BarangStore.instance.semua.take(4).toList();
+    final qtyMap = widget.getQtyDiKeranjang?.call() ?? const <String, int>{};
+    final daftarSampel = BarangStore.instance
+        .daftarProdukTergabung(qtyDiKeranjangById: qtyMap)
+        .map((g) => g.batchPrioritas)
+        .take(4)
+        .toList();
 
     return Container(
       height: MediaQuery.of(context).size.height * 0.90,

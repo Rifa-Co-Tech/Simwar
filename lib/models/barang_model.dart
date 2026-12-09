@@ -186,6 +186,44 @@ class BarangModel {
       tglKedaluwarsa != null && sisaHariKedaluwarsa < 0;
 }
 
+/// Ringkasan 1 produk tergabung (mengelompokkan beberapa batch kedaluwarsa dari produk
+/// yang sama menjadi 1 kartu produk, serta otomatis menunjuk batch prioritas FEFO terdekat).
+class GrupProdukFEFO {
+  final BarangModel batchPrioritas;
+  final List<BarangModel> batches;
+  final int totalStok;
+  final int totalSisaTersedia;
+
+  const GrupProdukFEFO({
+    required this.batchPrioritas,
+    required this.batches,
+    required this.totalStok,
+    required this.totalSisaTersedia,
+  });
+
+  int get jumlahBatch => batches.length;
+  bool get isMultiBatch => batches.length > 1;
+  String get nama => batchPrioritas.nama;
+  String get barcode => batchPrioritas.barcode;
+  String get kategori => batchPrioritas.kategori;
+  int get hargaBeli => batchPrioritas.hargaBeli;
+  int get hargaJual => batchPrioritas.hargaJual;
+  int get batasMin => batchPrioritas.batasMin;
+  String get satuan => batchPrioritas.satuan;
+  bool get isTitipan => batchPrioritas.isTitipan;
+  DateTime? get tglKedaluwarsaPrioritas => batchPrioritas.tglKedaluwarsa;
+  bool get isStokMenipis => totalStok <= batasMin;
+
+  String? get fotoPath {
+    for (final b in batches) {
+      if (b.fotoPath != null && b.fotoPath!.isNotEmpty) {
+        return b.fotoPath;
+      }
+    }
+    return batchPrioritas.fotoPath;
+  }
+}
+
 /// Store katalog barang warung dengan dual-persistence (SharedPreferences Offline + Supabase Cloud)
 class BarangStore {
   static final BarangStore instance = BarangStore._internal();
@@ -322,6 +360,58 @@ class BarangStore {
     return _list
         .where((b) => productGroupKey(b) == targetKey)
         .fold<int>(0, (sum, b) => sum + b.stok);
+  }
+
+  /// Daftar produk katalog yang sudah digabung per produk (1 produk = 1 entri walaupun
+  /// memiliki 2+ tanggal kedaluwarsa), dengan `batchPrioritas` otomatis menunjuk
+  /// batch yang paling dekat kedaluwarsa dan masih tersedia stoknya (FEFO).
+  List<GrupProdukFEFO> daftarProdukTergabung({
+    Map<String, int> qtyDiKeranjangById = const {},
+  }) {
+    final Map<String, List<BarangModel>> groups = {};
+    for (final b in _list) {
+      groups.putIfAbsent(productGroupKey(b), () => []).add(b);
+    }
+
+    int sisaTersedia(BarangModel b) {
+      final sisa = b.stok - (qtyDiKeranjangById[b.id] ?? 0);
+      return sisa > 0 ? sisa : 0;
+    }
+
+    int compareFefo(BarangModel a, BarangModel b) {
+      final expA = a.tglKedaluwarsa;
+      final expB = b.tglKedaluwarsa;
+      if (expA != null && expB == null) return -1;
+      if (expA == null && expB != null) return 1;
+      if (expA != null && expB != null) {
+        final cmp = expA.compareTo(expB);
+        if (cmp != 0) return cmp;
+      }
+      return sisaTersedia(a).compareTo(sisaTersedia(b));
+    }
+
+    final List<GrupProdukFEFO> hasil = [];
+    for (final rawBatches in groups.values) {
+      final sortedBatches = List<BarangModel>.from(rawBatches)..sort(compareFefo);
+      final available =
+          sortedBatches.where((b) => sisaTersedia(b) > 0).toList();
+      final prioritas =
+          available.isNotEmpty ? available.first : sortedBatches.first;
+      final totalStok =
+          sortedBatches.fold<int>(0, (sum, item) => sum + item.stok);
+      final totalSisa =
+          sortedBatches.fold<int>(0, (sum, item) => sum + sisaTersedia(item));
+
+      hasil.add(
+        GrupProdukFEFO(
+          batchPrioritas: prioritas,
+          batches: sortedBatches,
+          totalStok: totalStok,
+          totalSisaTersedia: totalSisa,
+        ),
+      );
+    }
+    return hasil;
   }
 
   /// Daftar barang stok menipis (diagregasi per grup produk agar produk multi-batch

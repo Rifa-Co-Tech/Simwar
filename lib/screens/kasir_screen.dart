@@ -58,14 +58,19 @@ class _KasirScreenState extends State<KasirScreen> {
     if (mounted) setState(() {});
   }
 
-  // Katalog Barang Warung dinamis dari BarangStore (termasuk barang baru & titipan)
+  // Katalog Barang Warung dinamis (1 item tergabung per produk dengan batch prioritas FEFO)
   List<ItemKeranjang> get _katalogBarang {
-    return BarangStore.instance.semua.map((b) => ItemKeranjang(
-      id: b.id,
-      nama: b.nama,
-      harga: b.hargaJual,
-      satuan: b.satuan,
-    )).toList();
+    return BarangStore.instance
+        .daftarProdukTergabung(qtyDiKeranjangById: _getQtyDiKeranjangMap())
+        .map((g) {
+      final b = g.batchPrioritas;
+      return ItemKeranjang(
+        id: b.id,
+        nama: b.nama,
+        harga: b.hargaJual,
+        satuan: b.satuan,
+      );
+    }).toList();
   }
 
   int get _totalTagihan =>
@@ -217,11 +222,14 @@ class _KasirScreenState extends State<KasirScreen> {
         String query = '';
         return StatefulBuilder(
           builder: (context, setModalState) {
-            final filteredBarang = BarangStore.instance.semua.where((b) {
+            final qtyMap = _getQtyDiKeranjangMap();
+            final filteredGrup = BarangStore.instance
+                .daftarProdukTergabung(qtyDiKeranjangById: qtyMap)
+                .where((g) {
               final q = query.toLowerCase();
-              return b.nama.toLowerCase().contains(q) ||
-                  b.kategori.toLowerCase().contains(q) ||
-                  b.barcode.contains(q);
+              return g.nama.toLowerCase().contains(q) ||
+                  g.kategori.toLowerCase().contains(q) ||
+                  g.barcode.contains(q);
             }).toList();
 
             return Container(
@@ -250,7 +258,7 @@ class _KasirScreenState extends State<KasirScreen> {
                         ),
                       ),
                       Text(
-                        '${filteredBarang.length} barang',
+                        '${filteredGrup.length} barang',
                         style: GoogleFonts.inter(
                           fontSize: 13,
                           fontWeight: FontWeight.w500,
@@ -278,7 +286,7 @@ class _KasirScreenState extends State<KasirScreen> {
                   ),
                   const SizedBox(height: 14),
                   Expanded(
-                    child: filteredBarang.isEmpty
+                    child: filteredGrup.isEmpty
                         ? Center(
                             child: Text(
                               'Barang "$query" tidak ditemukan.',
@@ -286,15 +294,18 @@ class _KasirScreenState extends State<KasirScreen> {
                             ),
                           )
                         : ListView.separated(
-                            itemCount: filteredBarang.length,
+                            itemCount: filteredGrup.length,
                             separatorBuilder: (_, __) => const Divider(height: 1),
                             itemBuilder: (_, idx) {
-                              final item = filteredBarang[idx];
-                              final bool habis = item.stok <= 0;
+                              final grup = filteredGrup[idx];
+                              final item = grup.batchPrioritas;
+                              final bool habis = grup.totalSisaTersedia <= 0;
+                              final expPrioritas = grup.tglKedaluwarsaPrioritas;
+
                               return ListTile(
                                 contentPadding: const EdgeInsets.symmetric(vertical: 4),
                                 leading: ProdukThumbnail(
-                                  fotoPath: item.fotoPath,
+                                  fotoPath: grup.fotoPath,
                                   size: 46,
                                   borderRadius: 12,
                                 ),
@@ -302,14 +313,32 @@ class _KasirScreenState extends State<KasirScreen> {
                                   children: [
                                     Expanded(
                                       child: Text(
-                                        item.nama,
+                                        grup.nama,
                                         style: GoogleFonts.inter(
                                           fontWeight: FontWeight.w600,
                                           color: _hijauTua,
                                         ),
                                       ),
                                     ),
-                                    if (item.isTitipan)
+                                    if (grup.isMultiBatch)
+                                      Container(
+                                        margin: const EdgeInsets.only(left: 6),
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFE3EFE8),
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                        child: Text(
+                                          '${grup.jumlahBatch} Batch',
+                                          style: GoogleFonts.inter(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w700,
+                                            color: _hijauTua,
+                                          ),
+                                        ),
+                                      ),
+                                    if (grup.isTitipan)
                                       Container(
                                         margin: const EdgeInsets.only(left: 6),
                                         padding: const EdgeInsets.symmetric(
@@ -333,25 +362,29 @@ class _KasirScreenState extends State<KasirScreen> {
                                   children: [
                                     Flexible(
                                       child: Text(
-                                        '${item.kategori} · ${_formatRupiah(item.hargaJual)}/${item.satuan}',
+                                        '${grup.kategori} · ${_formatRupiah(grup.hargaJual)}/${grup.satuan}',
                                         style: GoogleFonts.inter(
                                             color: _abuTeks, fontSize: 12.5),
                                         overflow: TextOverflow.ellipsis,
                                       ),
                                     ),
                                     const SizedBox(width: 6),
-                                    Text(
-                                      item.tglKedaluwarsa != null
-                                          ? '• Stok: ${item.stok} · Exp ${SimwarFormatter.tanggalPendek(item.tglKedaluwarsa!)}'
-                                          : '• Stok: ${item.stok}',
-                                      style: GoogleFonts.inter(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w600,
-                                        color: habis
-                                            ? const Color(0xFFC8401E)
-                                            : (item.isStokMenipis || item.isHampirKedaluwarsa
-                                                ? const Color(0xFFBE780A)
-                                                : _hijauAksi),
+                                    Flexible(
+                                      child: Text(
+                                        expPrioritas != null
+                                            ? '• Stok: ${grup.totalSisaTersedia} · Exp ${SimwarFormatter.tanggalPendek(expPrioritas)}'
+                                            : '• Stok: ${grup.totalSisaTersedia}',
+                                        overflow: TextOverflow.ellipsis,
+                                        style: GoogleFonts.inter(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: habis
+                                              ? const Color(0xFFC8401E)
+                                              : (grup.isStokMenipis ||
+                                                      item.isHampirKedaluwarsa
+                                                  ? const Color(0xFFBE780A)
+                                                  : _hijauAksi),
+                                        ),
                                       ),
                                     ),
                                   ],
@@ -360,11 +393,12 @@ class _KasirScreenState extends State<KasirScreen> {
                                   onPressed: habis
                                       ? () {
                                           _tampilkanPeringatanStok(
-                                            'Stok "${item.nama}" sedang habis (0 ${item.satuan})!\nSilakan tambahkan stok terlebih dahulu di Kelola Barang.',
+                                            'Stok "${grup.nama}" tidak mencukupi (tersisa ${grup.totalSisaTersedia} ${grup.satuan})!\nSilakan tambahkan stok terlebih dahulu di Kelola Barang.',
                                           );
                                         }
                                       : () {
                                           Navigator.pop(ctx);
+                                          // Otomatis ambil dari batch yang paling dekat kedaluwarsanya (FEFO)
                                           _tambahBarangManual(ItemKeranjang(
                                             id: item.id,
                                             nama: item.nama,
